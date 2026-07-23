@@ -1,0 +1,47 @@
+[project]
+name = "argo"
+version = "0.1.0"
+description = "Personal AI Operating System"
+readme = "README.md"
+requires-python = ">=3.13"
+
+dependencies = [
+    "typer>=0.16",
+    "rich>=14.0",
+    "loguru>=0.7",
+    "pydantic>=2.11",
+    "pydantic-settings>=2.10",
+    "python-dotenv>=1.1",
+    "ollama>=0.5",
+]
+
+[project.scripts]
+argo = "argo.cli.main:app"
+
+[dependency-groups]
+dev = [
+    "pytest>=8.4",
+    "ruff>=0.12",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py313"
+
+[tool.ruff.lint]
+select = [
+    "E",
+    "F",
+    "I",
+    "UP",
+    "B",
+]
+
+[tool.pytest.ini_options]
+testpaths = [
+    "tests",
+]
+
+[build-system]
+requires = ["uv_build>=0.8.13,<0.9.0"]
+build-backend = "uv_build"
