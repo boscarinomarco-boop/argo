@@ -1,87 +1,129 @@
-import typer
-from rich.console import Console
-from rich.prompt import Prompt
+import sqlite3
+from pathlib import Path
+from typing import Annotated
 
-from argo import APP_NAME, __version__
-from argo.ai.provider import AIProviderError, OllamaProvider
-from argo.core.config import get_settings
+import typer
+
+from argo.ai.providers.ollama import OllamaProvider
+from argo.chat.service import ChatService
+from argo.conversation.repository import ConversationRepository
+from argo.memory.database import Database
+from argo.memory.extractor import MemoryExtractor
+from argo.memory.memory_repository import SemanticMemoryRepository
+from argo.prompt.builder import PromptBuilder
+from argo.services.memory_service import MemoryService
 
 app = typer.Typer(
-    help="ARGO Personal AI Operating System",
+    name="argo",
+    help="ARGO Personal AI Operating System.",
     no_args_is_help=True,
 )
 
-console = Console()
+DEFAULT_DATABASE_PATH = Path.home() / ".argo" / "argo.db"
 
 
 @app.callback()
 def main() -> None:
-    """ARGO command line interface."""
+    """ARGO Personal AI Operating System."""
+
+
+def _create_chat_service(
+    database_path: Path,
+) -> tuple[
+    ChatService,
+    ConversationRepository,
+    sqlite3.Connection,
+]:
+    database_path.parent.mkdir(
+        parents=True,
+        exist_ok=True,
+    )
+
+    connection = sqlite3.connect(database_path) 
+
+    conversation_repository = ConversationRepository(
+        connection
+    )
+
+    memory_database = Database(database_path)
+    memory_database.initialize()
+
+    memory_repository = SemanticMemoryRepository(
+        memory_database
+    )
+
+    memory_service = MemoryService(
+        engine=MemoryExtractor(),
+        repository=memory_repository,
+    )
+
+    service = ChatService(
+        repository=conversation_repository,
+        prompt_builder=PromptBuilder(),
+        ai_provider=OllamaProvider(),
+        memory_service=memory_service,
+    )
+
+    return (
+        service,
+        conversation_repository,
+        connection,
+    )
 
 
 @app.command()
-def doctor() -> None:
-    """Check the basic ARGO installation."""
-    settings = get_settings()
+def chat(
+    database: Annotated[
+        Path,
+        typer.Option(
+            "--database",
+            "-d",
+            help="Percorso del database SQLite.",
+        ),
+    ] = DEFAULT_DATABASE_PATH,
+) -> None:
+    """Start an interactive ARGO chat session."""
 
-    console.print(f"[bold cyan]{APP_NAME}[/bold cyan] v{__version__}")
-    console.print("[green]✓ CLI is working[/green]")
-    console.print(f"[green]✓ Configured model: {settings.ollama_model}[/green]")
-
-
-@app.command()
-def chat() -> None:
-    """Start an interactive conversation with the local model."""
-    settings = get_settings()
-
-    provider = OllamaProvider(
-        model=settings.ollama_model,
-        host=settings.ollama_host,
+    service, repository, connection = (
+        _create_chat_service(database)
     )
 
-    messages: list[dict[str, str]] = [
-        {
-            "role": "system",
-            "content": (
-                "You are ARGO, Marco's personal AI assistant. "
-                "Reply in Italian unless the user requests another language."
-            ),
-        }
-    ]
+    try:
+        conversation = repository.create_conversation()
 
-    console.print(
-        f"[bold cyan]{APP_NAME}[/bold cyan] — modello: [bold]{settings.ollama_model}[/bold]"
-    )
-    console.print("Scrivi [bold]exit[/bold] per terminare.\n")
-
-    while True:
-        user_input = Prompt.ask("[bold green]Tu[/bold green]").strip()
-
-        if user_input.lower() in {"exit", "quit", "esci"}:
-            console.print("[cyan]Sessione terminata.[/cyan]")
-            break
-
-        if not user_input:
-            continue
-
-        messages.append(
-            {
-                "role": "user",
-                "content": user_input,
-            }
+        typer.echo(
+            "ARGO avviato. Scrivi /exit per uscire."
         )
 
-        try:
-            response = provider.chat(messages)
-        except AIProviderError as exc:
-            console.print(f"[bold red]Errore:[/bold red] {exc}")
-            raise typer.Exit(code=1) from exc
+        while True:
+            try:
+                content = typer.prompt("Tu")
+            except (EOFError, KeyboardInterrupt):
+                typer.echo()
+                break
 
-        messages.append(
-            {
-                "role": "assistant",
-                "content": response,
-            }
-        )
+            normalized_content = content.strip()
 
-        console.print(f"\n[bold cyan]ARGO[/bold cyan]\n{response}\n")
+            if normalized_content.lower() in {
+                "/exit",
+                "/quit",
+                "exit",
+                "quit",
+            }:
+                break
+
+            if not normalized_content:
+                continue
+
+            response = service.send_message(
+                conversation_id=conversation.id,
+                user_message=normalized_content,
+            )
+
+            typer.echo(f"ARGO: {response.content}")
+    finally:
+        connection.close()
+
+
+if __name__ == "__main__":
+    app()
