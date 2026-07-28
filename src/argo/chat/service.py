@@ -2,6 +2,7 @@ from argo.ai.models import ChatRole
 from argo.ai.provider import AIProvider
 from argo.conversation.models import ConversationMessage
 from argo.conversation.repository import ConversationRepository
+from argo.memory.retrieval import MemoryRetriever
 from argo.prompt.builder import PromptBuilder
 from argo.services.memory_service import MemoryService
 
@@ -15,11 +16,15 @@ class ChatService:
         prompt_builder: PromptBuilder,
         ai_provider: AIProvider,
         memory_service: MemoryService,
+        memory_retriever: MemoryRetriever | None = None,
     ) -> None:
         self._repository = repository
         self._prompt_builder = prompt_builder
         self._ai_provider = ai_provider
         self._memory_service = memory_service
+        self._memory_retriever = (
+            memory_retriever or MemoryRetriever()
+        )
 
     def send_message(
         self,
@@ -46,14 +51,19 @@ class ChatService:
             conversation_id=conversation_id,
         )
 
-        memories = [
+        relevant_memories = self._memory_retriever.retrieve(
+            query=normalized_message,
+            memories=self._memory_service.all(),
+        )
+
+        memory_context = [
             memory.to_text()
-            for memory in self._memory_service.all()
+            for memory in relevant_memories
         ]
 
         request = self._prompt_builder.build(
             history=history,
-            memories=memories,
+            memories=memory_context,
         )
 
         response = self._ai_provider.chat(request)
@@ -61,6 +71,7 @@ class ChatService:
         metadata: dict[str, object] = {
             "model": response.model,
             "done": response.done,
+            "retrieved_memories": len(relevant_memories),
         }
 
         if response.prompt_tokens is not None:
