@@ -20,6 +20,7 @@ class Database:
         with self.connection() as connection:
             self._create_core_tables(connection)
             self._migrate_memories_table(connection)
+            self._create_knowledge_tables(connection)
             self._create_indexes(connection)
 
     def _create_core_tables(self, connection: sqlite3.Connection) -> None:
@@ -44,6 +45,47 @@ class Database:
                 created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 FOREIGN KEY (conversation_id)
                     REFERENCES conversations(id)
+                    ON DELETE CASCADE
+            );
+            """
+        )
+
+    def _create_knowledge_tables(
+        self,
+        connection: sqlite3.Connection,
+    ) -> None:
+        """Create knowledge items and chunks tables."""
+
+        connection.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS knowledge_items (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                title TEXT NOT NULL,
+                source_type TEXT NOT NULL,
+                source_uri TEXT,
+                file_type TEXT,
+                content_hash TEXT NOT NULL UNIQUE,
+                metadata_json TEXT NOT NULL DEFAULT '{}',
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            );
+
+            CREATE TABLE IF NOT EXISTS knowledge_chunks (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                knowledge_item_id INTEGER NOT NULL,
+                chunk_index INTEGER NOT NULL CHECK (chunk_index >= 0),
+                content TEXT NOT NULL,
+                page_number INTEGER CHECK (
+                    page_number IS NULL OR page_number >= 1
+                ),
+                token_count INTEGER NOT NULL DEFAULT 0 CHECK (
+                    token_count >= 0
+                ),
+                metadata_json TEXT NOT NULL DEFAULT '{}',
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                UNIQUE (knowledge_item_id, chunk_index),
+                FOREIGN KEY (knowledge_item_id)
+                    REFERENCES knowledge_items(id)
                     ON DELETE CASCADE
             );
             """
@@ -268,6 +310,27 @@ class Database:
 
             CREATE INDEX IF NOT EXISTS idx_memories_updated_at
             ON memories(updated_at);
+
+            CREATE INDEX IF NOT EXISTS idx_knowledge_items_title
+            ON knowledge_items(title);
+
+            CREATE INDEX IF NOT EXISTS idx_knowledge_items_source_type
+            ON knowledge_items(source_type);
+
+            CREATE INDEX IF NOT EXISTS idx_knowledge_items_source_uri
+            ON knowledge_items(source_uri);
+
+            CREATE INDEX IF NOT EXISTS idx_knowledge_items_content_hash
+            ON knowledge_items(content_hash);
+
+            CREATE INDEX IF NOT EXISTS idx_knowledge_items_updated_at
+            ON knowledge_items(updated_at);
+
+            CREATE INDEX IF NOT EXISTS idx_knowledge_chunks_item
+            ON knowledge_chunks(knowledge_item_id);
+
+            CREATE INDEX IF NOT EXISTS idx_knowledge_chunks_page
+            ON knowledge_chunks(page_number);
             """
         )
 
