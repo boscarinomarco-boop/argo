@@ -23,27 +23,19 @@ class ChatService:
         knowledge_minimum_score: float = 0.35,
     ) -> None:
         if knowledge_limit < 1:
-            raise ValueError(
-                "Knowledge limit must be greater than zero."
-            )
+            raise ValueError("Knowledge limit must be greater than zero.")
 
         if not 0.0 <= knowledge_minimum_score <= 1.0:
-            raise ValueError(
-                "Knowledge minimum score must be between 0 and 1."
-            )
+            raise ValueError("Knowledge minimum score must be between 0 and 1.")
 
         self._repository = repository
         self._prompt_builder = prompt_builder
         self._ai_provider = ai_provider
         self._memory_service = memory_service
-        self._memory_retriever = (
-            memory_retriever or MemoryRetriever()
-        )
+        self._memory_retriever = memory_retriever or MemoryRetriever()
         self._knowledge_service = knowledge_service
         self._knowledge_limit = knowledge_limit
-        self._knowledge_minimum_score = (
-            knowledge_minimum_score
-        )
+        self._knowledge_minimum_score = knowledge_minimum_score
 
     def send_message(
         self,
@@ -75,24 +67,17 @@ class ChatService:
             memories=self._memory_service.all(),
         )
 
-        memory_context = [
-            memory.to_text()
-            for memory in relevant_memories
-        ]
+        memory_context = [memory.to_text() for memory in relevant_memories]
 
         knowledge_context: list[str] = []
         knowledge_sources: list[dict[str, object]] = []
         retrieved_knowledge = 0
 
         if self._knowledge_service is not None:
-            ranked_chunks = (
-                self._knowledge_service.search_ranked(
-                    normalized_message,
-                    limit=self._knowledge_limit,
-                    minimum_score=(
-                        self._knowledge_minimum_score
-                    ),
-                )
+            ranked_chunks = self._knowledge_service.search_ranked(
+                normalized_message,
+                limit=self._knowledge_limit,
+                minimum_score=(self._knowledge_minimum_score),
             )
 
             retrieved_knowledge = len(ranked_chunks)
@@ -102,9 +87,7 @@ class ChatService:
                     citation_id=f"K{index}",
                     content=result.chunk.content,
                     score=result.score,
-                    source_uri=result.chunk.metadata.get(
-                        "source_uri"
-                    ),
+                    source_uri=result.chunk.metadata.get("source_uri"),
                     page_number=result.chunk.page_number,
                 )
                 for index, result in enumerate(
@@ -119,9 +102,7 @@ class ChatService:
                     knowledge_item_id=result.chunk.knowledge_item_id,
                     chunk_index=result.chunk.chunk_index,
                     score=result.score,
-                    source_uri=result.chunk.metadata.get(
-                        "source_uri"
-                    ),
+                    source_uri=result.chunk.metadata.get("source_uri"),
                     page_number=result.chunk.page_number,
                 )
                 for index, result in enumerate(
@@ -150,9 +131,7 @@ class ChatService:
             metadata["prompt_tokens"] = response.prompt_tokens
 
         if response.total_duration_ns is not None:
-            metadata["total_duration_ns"] = (
-                response.total_duration_ns
-            )
+            metadata["total_duration_ns"] = response.total_duration_ns
 
         metadata.update(response.metadata)
 
@@ -209,4 +188,3 @@ class ChatService:
             source["page_number"] = page_number
 
         return source
-

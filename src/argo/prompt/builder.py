@@ -10,9 +10,7 @@ class PromptBuilder:
     def __init__(
         self,
         *,
-        system_prompt: str = (
-            "Sei ARGO, un assistente personale preciso, utile e affidabile."
-        ),
+        system_prompt: str = ("Sei ARGO, un assistente personale preciso, utile e affidabile."),
         max_memories: int = 20,
         max_documents: int = 8,
         max_history_messages: int = 50,
@@ -27,19 +25,13 @@ class PromptBuilder:
             raise ValueError("Maximum memories cannot be negative.")
 
         if max_documents < 0:
-            raise ValueError(
-                "Maximum documents cannot be negative."
-            )
+            raise ValueError("Maximum documents cannot be negative.")
 
         if max_history_messages < 0:
-            raise ValueError(
-                "Maximum history messages cannot be negative."
-            )
+            raise ValueError("Maximum history messages cannot be negative.")
 
         if temperature is not None and temperature < 0:
-            raise ValueError(
-                "Prompt builder temperature cannot be negative."
-            )
+            raise ValueError("Prompt builder temperature cannot be negative.")
 
         self._system_prompt = normalized_system_prompt
         self._max_memories = max_memories
@@ -60,11 +52,7 @@ class PromptBuilder:
             )
         ]
 
-        memory_items = [
-            memory.strip()
-            for memory in memories
-            if memory.strip()
-        ]
+        memory_items = [memory.strip() for memory in memories if memory.strip()]
 
         if self._max_memories:
             memory_items = memory_items[-self._max_memories :]
@@ -72,10 +60,7 @@ class PromptBuilder:
             memory_items = []
 
         if memory_items:
-            memory_context = "\n".join(
-                f"- {memory}"
-                for memory in memory_items
-            )
+            memory_context = "\n".join(f"- {memory}" for memory in memory_items)
 
             messages.append(
                 ChatMessage(
@@ -89,11 +74,7 @@ class PromptBuilder:
                 )
             )
 
-        document_items = [
-            document.strip()
-            for document in documents
-            if document.strip()
-        ]
+        document_items = [document.strip() for document in documents if document.strip()]
 
         if self._max_documents:
             document_items = document_items[: self._max_documents]
@@ -102,11 +83,7 @@ class PromptBuilder:
 
         if document_items:
             document_context = "\n\n".join(
-                (
-                    f"<documento indice=\"{index}\">\n"
-                    f"{document}\n"
-                    "</documento>"
-                )
+                (f'<documento indice="{index}">\n{document}\n</documento>')
                 for index, document in enumerate(
                     document_items,
                     start=1,
@@ -136,17 +113,13 @@ class PromptBuilder:
         history_items = list(history)
 
         if self._max_history_messages:
-            history_items = history_items[
-                -self._max_history_messages :
-            ]
+            history_items = history_items[-self._max_history_messages :]
         else:
             history_items = []
 
         for message in history_items:
             if message.role == ChatRole.SYSTEM:
-                raise ValueError(
-                    "Conversation history cannot contain system messages."
-                )
+                raise ValueError("Conversation history cannot contain system messages.")
 
             messages.append(
                 ChatMessage(

@@ -1,109 +1,73 @@
 from __future__ import annotations
 
 import hashlib
-from dataclasses import dataclass
 from pathlib import Path
 
 from argo.knowledge.chunker import TextChunker
+from argo.knowledge.documents import ParsedDocument
 from argo.knowledge.embedder import Embedder, OllamaEmbedder
-from argo.knowledge.importer import TextFileImporter
-from argo.knowledge.models import (
-    KnowledgeChunk,
-    KnowledgeItem,
-    KnowledgeSourceType,
+from argo.knowledge.ingestion import (
+    IngestionTimer,
+    KnowledgeChunkDraft,
+    KnowledgeImportResult,
 )
+from argo.knowledge.models import KnowledgeChunk, KnowledgeItem, KnowledgeSourceType
+from argo.knowledge.parsers.registry import DocumentParserRegistry
 from argo.knowledge.repository import KnowledgeRepository
-from argo.knowledge.retriever import (
-    KnowledgeRetriever,
-    RankedKnowledgeChunk,
-)
-
-
-@dataclass(slots=True, frozen=True)
-class KnowledgeImportResult:
-    item_id: int
-    chunk_count: int
-    content_hash: str
-    duplicate: bool
+from argo.knowledge.retriever import KnowledgeRetriever, RankedKnowledgeChunk
 
 
 class KnowledgeService:
-    """Coordinate knowledge import, embedding and semantic retrieval."""
+    """Coordinate document parsing, atomic ingestion and retrieval."""
 
     def __init__(
         self,
         repository: KnowledgeRepository,
-        importer: TextFileImporter | None = None,
+        parser_registry: DocumentParserRegistry | None = None,
         chunker: TextChunker | None = None,
         embedder: Embedder | None = None,
         retriever: KnowledgeRetriever | None = None,
     ) -> None:
         self.repository = repository
-        self.importer = importer or TextFileImporter()
+        self.parser_registry = parser_registry or DocumentParserRegistry()
         self.chunker = chunker or TextChunker()
         self.embedder = embedder or OllamaEmbedder()
         self.retriever = retriever or KnowledgeRetriever()
 
     def import_file(self, path: Path) -> KnowledgeImportResult:
-        document = self.importer.load(path)
+        timer = IngestionTimer()
+        resolved_path = path.expanduser().resolve()
+        document = self.parser_registry.parse(resolved_path)
         content_hash = self._hash_content(document.content)
         existing = self.repository.get_item_by_hash(content_hash)
 
         if existing is not None:
             if existing.id is None:
                 raise RuntimeError("Persisted knowledge item has no id.")
-
-            return KnowledgeImportResult(
+            return self._result(
+                document=document,
                 item_id=existing.id,
                 chunk_count=len(self.repository.get_chunks(existing.id)),
                 content_hash=content_hash,
                 duplicate=True,
+                elapsed_seconds=timer.elapsed(),
             )
 
-        text_chunks = self.chunker.split(document.content)
-
-        if not text_chunks:
+        drafts = self._build_chunk_drafts(document)
+        if not drafts:
             raise ValueError("Document produced no knowledge chunks.")
 
-        item = KnowledgeItem(
-            title=document.title,
-            source_type=KnowledgeSourceType.FILE,
-            source_uri=document.source_uri,
-            file_type=document.file_type,
-            content_hash=content_hash,
-            metadata=document.metadata,
+        item_id = self.repository.create_item_with_chunks(
+            self._knowledge_item(document, content_hash),
+            drafts,
         )
-        item_id = self.repository.create_item(item)
-
-        chunks: list[KnowledgeChunk] = []
-
-        for chunk in text_chunks:
-            embedding = self.embedder.embed(chunk.content)
-
-            chunks.append(
-                KnowledgeChunk(
-                    knowledge_item_id=item_id,
-                    chunk_index=chunk.index,
-                    content=chunk.content,
-                    token_count=chunk.token_count,
-                    metadata={
-                        "source_uri": document.source_uri,
-                    },
-                    embedding=embedding,
-                )
-            )
-
-        try:
-            self.repository.replace_chunks(item_id, chunks)
-        except Exception:
-            self.repository.delete_item(item_id)
-            raise
-
-        return KnowledgeImportResult(
+        return self._result(
+            document=document,
             item_id=item_id,
-            chunk_count=len(chunks),
+            chunk_count=len(drafts),
             content_hash=content_hash,
             duplicate=False,
+            elapsed_seconds=timer.elapsed(),
         )
 
     def search(
@@ -113,13 +77,14 @@ class KnowledgeService:
         limit: int = 10,
         minimum_score: float = 0.0,
     ) -> list[KnowledgeChunk]:
-        ranked = self.search_ranked(
-            query,
-            limit=limit,
-            minimum_score=minimum_score,
-        )
-
-        return [result.chunk for result in ranked]
+        return [
+            result.chunk
+            for result in self.search_ranked(
+                query,
+                limit=limit,
+                minimum_score=minimum_score,
+            )
+        ]
 
     def search_ranked(
         self,
@@ -129,42 +94,95 @@ class KnowledgeService:
         minimum_score: float = 0.0,
     ) -> list[RankedKnowledgeChunk]:
         normalized_query = query.strip()
-
         if not normalized_query:
             raise ValueError("Search query cannot be empty.")
-
         if limit < 1:
             raise ValueError("limit must be greater than zero.")
 
         query_embedding = self.embedder.embed(normalized_query)
-        chunks = self._all_chunks()
-
         return self.retriever.rank(
             query_embedding,
-            chunks,
+            self._all_chunks(),
             limit=limit,
             minimum_score=minimum_score,
         )
 
+    def _build_chunk_drafts(
+        self,
+        document: ParsedDocument,
+    ) -> list[KnowledgeChunkDraft]:
+        drafts: list[KnowledgeChunkDraft] = []
+        global_index = 0
+
+        for section in document.sections:
+            for text_chunk in self.chunker.split(section.text):
+                drafts.append(
+                    KnowledgeChunkDraft(
+                        chunk_index=global_index,
+                        content=text_chunk.content,
+                        page_number=section.page_number,
+                        token_count=text_chunk.token_count,
+                        metadata={
+                            "source_uri": str(document.source_path),
+                            "section_ordinal": section.ordinal,
+                            **section.metadata,
+                        },
+                        embedding=self.embedder.embed(text_chunk.content),
+                    )
+                )
+                global_index += 1
+
+        return drafts
+
+    @staticmethod
+    def _knowledge_item(document: ParsedDocument, content_hash: str) -> KnowledgeItem:
+        return KnowledgeItem(
+            title=document.title,
+            source_type=KnowledgeSourceType.FILE,
+            source_uri=str(document.source_path),
+            file_type=document.file_type,
+            content_hash=content_hash,
+            metadata={
+                **document.metadata,
+                "section_count": len(document.sections),
+                "character_count": len(document.content),
+            },
+        )
+
+    @staticmethod
+    def _result(
+        *,
+        document: ParsedDocument,
+        item_id: int,
+        chunk_count: int,
+        content_hash: str,
+        duplicate: bool,
+        elapsed_seconds: float,
+    ) -> KnowledgeImportResult:
+        return KnowledgeImportResult(
+            item_id=item_id,
+            title=document.title,
+            source_uri=str(document.source_path),
+            file_type=document.file_type,
+            section_count=len(document.sections),
+            chunk_count=chunk_count,
+            character_count=len(document.content),
+            content_hash=content_hash,
+            duplicate=duplicate,
+            elapsed_seconds=elapsed_seconds,
+        )
+
     def _all_chunks(self) -> list[KnowledgeChunk]:
         chunks: list[KnowledgeChunk] = []
-
         for item in self.repository.list_items():
-            if item.id is None:
-                continue
-
-            chunks.extend(self.repository.get_chunks(item.id))
-
+            if item.id is not None:
+                chunks.extend(self.repository.get_chunks(item.id))
         return chunks
 
     @staticmethod
     def _hash_content(content: str) -> str:
         normalized = " ".join(content.split())
-
         return hashlib.sha256(normalized.encode("utf-8")).hexdigest()
 
 
-__all__ = [
-    "KnowledgeImportResult",
-    "KnowledgeService",
-]
+__all__ = ["KnowledgeImportResult", "KnowledgeService"]

@@ -2,6 +2,7 @@ import json
 import sqlite3
 from datetime import datetime
 
+from argo.knowledge.ingestion import KnowledgeChunkDraft
 from argo.knowledge.models import KnowledgeChunk, KnowledgeItem, KnowledgeSourceType
 from argo.memory.database import Database
 
@@ -46,6 +47,70 @@ class KnowledgeRepository:
             raise RuntimeError("Unable to persist knowledge item.")
 
         return int(row["id"])
+
+    def create_item_with_chunks(
+        self,
+        item: KnowledgeItem,
+        chunks: list[KnowledgeChunkDraft],
+    ) -> int:
+        """Persist one knowledge item and all chunks atomically."""
+        if not chunks:
+            raise ValueError("A knowledge item must contain at least one chunk.")
+
+        expected_indexes = list(range(len(chunks)))
+        actual_indexes = [chunk.chunk_index for chunk in chunks]
+        if actual_indexes != expected_indexes:
+            raise ValueError("Chunk indexes must be contiguous and start at zero.")
+
+        with self.database.connection() as connection:
+            try:
+                row = connection.execute(
+                    """
+                    INSERT INTO knowledge_items (
+                        title, source_type, source_uri, file_type,
+                        content_hash, metadata_json
+                    )
+                    VALUES (?, ?, ?, ?, ?, ?)
+                    RETURNING id
+                    """,
+                    (
+                        item.title.strip(),
+                        item.source_type.value,
+                        item.source_uri,
+                        item.file_type,
+                        item.content_hash.strip(),
+                        self._serialize_metadata(item.metadata),
+                    ),
+                ).fetchone()
+                if row is None:
+                    raise RuntimeError("Unable to persist knowledge item.")
+
+                item_id = int(row["id"])
+                for chunk in chunks:
+                    connection.execute(
+                        """
+                        INSERT INTO knowledge_chunks (
+                            knowledge_item_id, chunk_index, content,
+                            page_number, token_count, metadata_json, embedding
+                        )
+                        VALUES (?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            item_id,
+                            chunk.chunk_index,
+                            chunk.content.strip(),
+                            chunk.page_number,
+                            chunk.token_count,
+                            self._serialize_metadata(chunk.metadata),
+                            self._serialize_embedding(chunk.embedding),
+                        ),
+                    )
+            except sqlite3.IntegrityError as error:
+                raise ValueError(
+                    f"Knowledge item with hash {item.content_hash!r} already exists."
+                ) from error
+
+        return item_id
 
     def get_item(self, item_id: int) -> KnowledgeItem:
         with self.database.connection() as connection:
