@@ -166,9 +166,7 @@ class OllamaProvider:
         if isinstance(value, (int, float, str, bytes, bytearray)):
             return int(value)
 
-        raise AIProviderError(
-            f"Ollama response field {key!r} is not an integer."
-        )
+        raise AIProviderError(f"Ollama response field {key!r} is not an integer.")
 
     @classmethod
     def _build_metadata(
