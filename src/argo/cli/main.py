@@ -6,17 +6,19 @@ import typer
 
 from argo.ai.providers.ollama import OllamaProvider
 from argo.chat.service import ChatService
+from argo.cli.knowledge import app as knowledge_app
 from argo.conversation.models import Conversation
 from argo.conversation.repository import (
     ConversationNotFoundError,
     ConversationRepository,
 )
+from argo.knowledge.repository import KnowledgeRepository
+from argo.knowledge.service import KnowledgeService
 from argo.memory.database import Database
 from argo.memory.extractor import MemoryExtractor
 from argo.memory.memory_repository import SemanticMemoryRepository
 from argo.prompt.builder import PromptBuilder
 from argo.services.memory_service import MemoryService
-from argo.cli.knowledge import app as knowledge_app
 
 app = typer.Typer(
     name="argo",
@@ -73,11 +75,19 @@ def _create_chat_service(
         repository=memory_repository,
     )
 
+    knowledge_repository = KnowledgeRepository(
+        memory_database
+    )
+    knowledge_service = KnowledgeService(
+        repository=knowledge_repository,
+    )
+
     service = ChatService(
         repository=conversation_repository,
         prompt_builder=PromptBuilder(),
         ai_provider=OllamaProvider(),
         memory_service=memory_service,
+        knowledge_service=knowledge_service,
     )
 
     return (
