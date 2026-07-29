@@ -1,4 +1,5 @@
 from pathlib import Path
+from typing import cast
 
 from argo.memory.database import Database
 from argo.memory.engine import MemoryEngine
@@ -164,7 +165,7 @@ def test_forget_removes_persisted_memory(
     service.learn("Mi chiamo Marco.")
 
     records = service.records()
-    memory_id = int(records[0]["id"])
+    memory_id = cast(int, records[0]["id"])
 
     service.forget(memory_id)
 

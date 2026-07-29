@@ -13,7 +13,7 @@ class ChatSession:
     def ask(self, text: str) -> str:
         response = self._service.send_message(
             conversation_id=self._conversation_id,
-            content=text,
+            user_message=text,
         )
 
         return response.content

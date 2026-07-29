@@ -1,5 +1,5 @@
 from collections.abc import Mapping
-from typing import Protocol
+from typing import Protocol, cast
 
 from ollama import Client
 
@@ -47,9 +47,9 @@ class OllamaProvider:
         if client is not None:
             self.client = client
         elif host is not None:
-            self.client = Client(host=host)
+            self.client = cast(OllamaClient, Client(host=host))
         else:
-            self.client = Client()
+            self.client = cast(OllamaClient, Client())
 
     def chat(self, request: ChatRequest) -> ChatResponse:
         """Generate a non-streaming chat response through Ollama."""
@@ -163,7 +163,12 @@ class OllamaProvider:
         if value is None:
             return None
 
-        return int(value)
+        if isinstance(value, (int, float, str, bytes, bytearray)):
+            return int(value)
+
+        raise AIProviderError(
+            f"Ollama response field {key!r} is not an integer."
+        )
 
     @classmethod
     def _build_metadata(

@@ -1,3 +1,5 @@
+from typing import Any, cast
+
 import pytest
 
 from argo.ai.models import (
@@ -379,7 +381,7 @@ def test_config_rejects_negative_values(
         ValueError,
         match=expected_message,
     ):
-        PromptBuilderConfig(**arguments)
+        PromptBuilderConfig(**cast(Any, arguments))
 
 
 def test_config_rejects_empty_system_prompt() -> None:
