@@ -23,20 +23,13 @@ class OllamaProvider(AIProvider):
         try:
             response = self._client.chat(
                 model=self._model,
-                messages=[
-                    message.to_provider_dict()
-                    for message in request.messages
-                ],
+                messages=[message.to_provider_dict() for message in request.messages],
                 options={
-                    "temperature": request.temperature
-                    if request.temperature is not None
-                    else 0.7
+                    "temperature": request.temperature if request.temperature is not None else 0.7
                 },
             )
         except Exception as error:
-            raise AIProviderError(
-                f"Ollama request failed: {error}"
-            ) from error
+            raise AIProviderError(f"Ollama request failed: {error}") from error
 
         content = response.message.content.strip()
 

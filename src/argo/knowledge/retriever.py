@@ -1,8 +1,8 @@
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from math import sqrt
-from typing import Iterable
 
 from argo.knowledge.models import KnowledgeChunk
 
@@ -75,9 +75,7 @@ class KnowledgeRetriever:
             raise ValueError("Embedding vectors cannot be empty.")
 
         if len(left) != len(right):
-            raise ValueError(
-                "Embedding vectors must have the same dimensions."
-            )
+            raise ValueError("Embedding vectors must have the same dimensions.")
 
         dot_product = sum(
             left_value * right_value
@@ -87,12 +85,8 @@ class KnowledgeRetriever:
                 strict=True,
             )
         )
-        left_norm = sqrt(
-            sum(value * value for value in left)
-        )
-        right_norm = sqrt(
-            sum(value * value for value in right)
-        )
+        left_norm = sqrt(sum(value * value for value in left))
+        right_norm = sqrt(sum(value * value for value in right))
 
         if left_norm == 0.0 or right_norm == 0.0:
             return 0.0

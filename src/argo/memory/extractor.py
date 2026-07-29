@@ -11,10 +11,7 @@ class MemoryExtractor:
         memories: list[Memory] = []
 
         patterns = [
-            (
-                MemoryCategory.IDENTITY,
-                r"mi chiamo\s+([A-ZÀ-Ý][a-zà-ÿ]+)"
-            ),
+            (MemoryCategory.IDENTITY, r"mi chiamo\s+([A-ZÀ-Ý][a-zà-ÿ]+)"),
             (
                 MemoryCategory.PROFESSION,
                 r"sono (?:un|una)\s+([^.,]+)",

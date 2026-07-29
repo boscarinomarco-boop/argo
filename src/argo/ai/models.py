@@ -20,9 +20,7 @@ class ChatMessage:
 
     def __post_init__(self) -> None:
         if not self.content.strip():
-            raise ValueError(
-                "Chat message content cannot be empty."
-            )
+            raise ValueError("Chat message content cannot be empty.")
 
     def to_provider_dict(self) -> dict[str, str]:
         """Return the provider-neutral message representation."""
@@ -42,17 +40,10 @@ class ChatRequest:
 
     def __post_init__(self) -> None:
         if not self.messages:
-            raise ValueError(
-                "Chat request must contain at least one message."
-            )
+            raise ValueError("Chat request must contain at least one message.")
 
-        if (
-            self.temperature is not None
-            and self.temperature < 0
-        ):
-            raise ValueError(
-                "Chat request temperature cannot be negative."
-            )
+        if self.temperature is not None and self.temperature < 0:
+            raise ValueError("Chat request temperature cannot be negative.")
 
     @classmethod
     def from_messages(
@@ -78,6 +69,4 @@ class ChatResponse:
     prompt_tokens: int | None = None
     completion_tokens: int | None = None
     total_duration_ns: int | None = None
-    metadata: dict[str, object] = field(
-        default_factory=dict
-    )
+    metadata: dict[str, object] = field(default_factory=dict)

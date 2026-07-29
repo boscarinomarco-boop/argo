@@ -1,16 +1,17 @@
-# Python
 __pycache__/
 *.py[cod]
-.venv/
 .pytest_cache/
 .ruff_cache/
-
-# Local configuration
+.coverage
+htmlcov/
+.venv/
 .env
-
-# macOS
+.env.*
 .DS_Store
 
-# ARGO runtime data
-data/*
-!data/.gitkeep
+*.db
+*.sqlite
+*.sqlite3
+
+dist/
+build/

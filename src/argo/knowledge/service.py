@@ -51,15 +51,11 @@ class KnowledgeService:
 
         if existing is not None:
             if existing.id is None:
-                raise RuntimeError(
-                    "Persisted knowledge item has no id."
-                )
+                raise RuntimeError("Persisted knowledge item has no id.")
 
             return KnowledgeImportResult(
                 item_id=existing.id,
-                chunk_count=len(
-                    self.repository.get_chunks(existing.id)
-                ),
+                chunk_count=len(self.repository.get_chunks(existing.id)),
                 content_hash=content_hash,
                 duplicate=True,
             )
@@ -67,9 +63,7 @@ class KnowledgeService:
         text_chunks = self.chunker.split(document.content)
 
         if not text_chunks:
-            raise ValueError(
-                "Document produced no knowledge chunks."
-            )
+            raise ValueError("Document produced no knowledge chunks.")
 
         item = KnowledgeItem(
             title=document.title,
@@ -140,13 +134,9 @@ class KnowledgeService:
             raise ValueError("Search query cannot be empty.")
 
         if limit < 1:
-            raise ValueError(
-                "limit must be greater than zero."
-            )
+            raise ValueError("limit must be greater than zero.")
 
-        query_embedding = self.embedder.embed(
-            normalized_query
-        )
+        query_embedding = self.embedder.embed(normalized_query)
         chunks = self._all_chunks()
 
         return self.retriever.rank(
@@ -163,9 +153,7 @@ class KnowledgeService:
             if item.id is None:
                 continue
 
-            chunks.extend(
-                self.repository.get_chunks(item.id)
-            )
+            chunks.extend(self.repository.get_chunks(item.id))
 
         return chunks
 
@@ -173,9 +161,7 @@ class KnowledgeService:
     def _hash_content(content: str) -> str:
         normalized = " ".join(content.split())
 
-        return hashlib.sha256(
-            normalized.encode("utf-8")
-        ).hexdigest()
+        return hashlib.sha256(normalized.encode("utf-8")).hexdigest()
 
 
 __all__ = [

@@ -11,14 +11,9 @@ def test_extract_identity() -> None:
 
 
 def test_extract_profession() -> None:
-    memories = MemoryExtractor().extract(
-        "Sono un produttore musicale."
-    )
+    memories = MemoryExtractor().extract("Sono un produttore musicale.")
 
-    assert any(
-        memory.category == MemoryCategory.PROFESSION
-        for memory in memories
-    )
+    assert any(memory.category == MemoryCategory.PROFESSION for memory in memories)
 
 
 def test_extract_location() -> None:

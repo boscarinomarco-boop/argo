@@ -117,9 +117,7 @@ class MemoryRetriever:
             raise ValueError("Memory retrieval limit cannot be negative.")
 
         if minimum_score < 0:
-            raise ValueError(
-                "Memory retrieval minimum score cannot be negative."
-            )
+            raise ValueError("Memory retrieval minimum score cannot be negative.")
 
         self._limit = limit
         self._minimum_score = minimum_score
@@ -162,10 +160,7 @@ class MemoryRetriever:
             reverse=True,
         )
 
-        return [
-            memory
-            for _, _, memory in ranked[: self._limit]
-        ]
+        return [memory for _, _, memory in ranked[: self._limit]]
 
     def rank(
         self,
@@ -211,10 +206,10 @@ class MemoryRetriever:
         ]
 
     def _score(
-            self,
-            *,
-            query_tokens: set[str],
-            memory: Memory,
+        self,
+        *,
+        query_tokens: set[str],
+        memory: Memory,
     ) -> float:
         memory_tokens = self._tokenize(memory.value)
         overlap = query_tokens.intersection(memory_tokens)
@@ -250,6 +245,5 @@ class MemoryRetriever:
         return {
             token
             for token in cls._WORD_PATTERN.findall(normalized)
-            if token not in cls._STOP_WORDS
-            and len(token) > 1
+            if token not in cls._STOP_WORDS and len(token) > 1
         }

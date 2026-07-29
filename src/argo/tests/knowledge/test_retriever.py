@@ -97,10 +97,7 @@ def test_rank_orders_chunks_by_similarity() -> None:
         limit=3,
     )
 
-    assert [
-        result.chunk.content
-        for result in results
-    ] == [
+    assert [result.chunk.content for result in results] == [
         "most relevant",
         "partially relevant",
         "least relevant",

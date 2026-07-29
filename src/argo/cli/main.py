@@ -59,25 +59,19 @@ def _create_chat_service(
 
     connection = sqlite3.connect(database_path)
 
-    conversation_repository = ConversationRepository(
-        connection
-    )
+    conversation_repository = ConversationRepository(connection)
 
     memory_database = Database(database_path)
     memory_database.initialize()
 
-    memory_repository = SemanticMemoryRepository(
-        memory_database
-    )
+    memory_repository = SemanticMemoryRepository(memory_database)
 
     memory_service = MemoryService(
         engine=MemoryExtractor(),
         repository=memory_repository,
     )
 
-    knowledge_repository = KnowledgeRepository(
-        memory_database
-    )
+    knowledge_repository = KnowledgeRepository(memory_database)
     knowledge_service = KnowledgeService(
         repository=knowledge_repository,
     )
@@ -129,10 +123,7 @@ def _print_conversation(
     marker = "*" if conversation.id == current_id else " "
     status = "archiviata" if conversation.archived else "attiva"
 
-    typer.echo(
-        f"{marker} {conversation.id}: "
-        f"{conversation.title} [{status}]"
-    )
+    typer.echo(f"{marker} {conversation.id}: {conversation.title} [{status}]")
 
 
 def _print_conversations(
@@ -172,11 +163,7 @@ def _print_history(
     typer.echo()
 
     for message in messages:
-        speaker = (
-            "Tu"
-            if message.role.value == "user"
-            else "ARGO"
-        )
+        speaker = "Tu" if message.role.value == "user" else "ARGO"
 
         typer.echo(f"{speaker}: {message.content}")
 
@@ -241,10 +228,7 @@ def _handle_command(
             title=title,
         )
 
-        typer.echo(
-            f"Nuova conversazione: "
-            f"{conversation.id} — {conversation.title}"
-        )
+        typer.echo(f"Nuova conversazione: {conversation.id} — {conversation.title}")
 
         return conversation, False
 
@@ -259,26 +243,16 @@ def _handle_command(
             return current_conversation, False
 
         try:
-            conversation = repository.get_conversation(
-                conversation_id
-            )
+            conversation = repository.get_conversation(conversation_id)
         except ConversationNotFoundError:
-            typer.echo(
-                f"Conversazione {conversation_id} non trovata."
-            )
+            typer.echo(f"Conversazione {conversation_id} non trovata.")
             return current_conversation, False
 
         if conversation.archived:
-            typer.echo(
-                "La conversazione è archiviata. "
-                "Usa /restore <id>."
-            )
+            typer.echo("La conversazione è archiviata. Usa /restore <id>.")
             return current_conversation, False
 
-        typer.echo(
-            f"Conversazione attiva: "
-            f"{conversation.id} — {conversation.title}"
-        )
+        typer.echo(f"Conversazione attiva: {conversation.id} — {conversation.title}")
 
         _print_history(
             repository,
@@ -297,24 +271,16 @@ def _handle_command(
             title=argument,
         )
 
-        typer.echo(
-            f"Conversazione rinominata: "
-            f"{conversation.title}"
-        )
+        typer.echo(f"Conversazione rinominata: {conversation.title}")
 
         return conversation, False
 
     if command_name == "/archive":
-        repository.archive_conversation(
-            current_conversation.id
-        )
+        repository.archive_conversation(current_conversation.id)
 
         conversation = repository.create_conversation()
 
-        typer.echo(
-            "Conversazione archiviata. "
-            f"Nuova conversazione: {conversation.id}"
-        )
+        typer.echo(f"Conversazione archiviata. Nuova conversazione: {conversation.id}")
 
         return conversation, False
 
@@ -329,72 +295,46 @@ def _handle_command(
             return current_conversation, False
 
         try:
-            restored = repository.restore_conversation(
-                conversation_id
-            )
+            restored = repository.restore_conversation(conversation_id)
         except ConversationNotFoundError:
-            typer.echo(
-                f"Conversazione {conversation_id} non trovata."
-            )
+            typer.echo(f"Conversazione {conversation_id} non trovata.")
             return current_conversation, False
 
-        typer.echo(
-            f"Conversazione ripristinata: "
-            f"{restored.id} — {restored.title}"
-        )
+        typer.echo(f"Conversazione ripristinata: {restored.id} — {restored.title}")
 
         return current_conversation, False
 
     if command_name == "/delete":
-        confirmed = typer.confirm(
-            f"Eliminare definitivamente "
-            f"'{current_conversation.title}'?"
-        )
+        confirmed = typer.confirm(f"Eliminare definitivamente '{current_conversation.title}'?")
 
         if not confirmed:
             typer.echo("Eliminazione annullata.")
             return current_conversation, False
 
-        repository.delete_conversation(
-            current_conversation.id
-        )
+        repository.delete_conversation(current_conversation.id)
 
         conversation = repository.create_conversation()
 
-        typer.echo(
-            "Conversazione eliminata. "
-            f"Nuova conversazione: {conversation.id}"
-        )
+        typer.echo(f"Conversazione eliminata. Nuova conversazione: {conversation.id}")
 
         return conversation, False
 
     if command_name == "/clear":
-        confirmed = typer.confirm(
-            "Eliminare tutti i messaggi "
-            "della conversazione corrente?"
-        )
+        confirmed = typer.confirm("Eliminare tutti i messaggi della conversazione corrente?")
 
         if not confirmed:
             typer.echo("Operazione annullata.")
             return current_conversation, False
 
-        deleted_messages = repository.clear_messages(
-            current_conversation.id
-        )
+        deleted_messages = repository.clear_messages(current_conversation.id)
 
-        current_conversation = repository.get_conversation(
-            current_conversation.id
-        )
+        current_conversation = repository.get_conversation(current_conversation.id)
 
-        typer.echo(
-            f"Messaggi eliminati: {deleted_messages}"
-        )
+        typer.echo(f"Messaggi eliminati: {deleted_messages}")
 
         return current_conversation, False
 
-    typer.echo(
-        "Comando sconosciuto. Usa /help."
-    )
+    typer.echo("Comando sconosciuto. Usa /help.")
 
     return current_conversation, False
 
@@ -420,18 +360,14 @@ def chat(
 ) -> None:
     """Start an interactive ARGO chat session."""
 
-    service, repository, connection = (
-        _create_chat_service(database)
-    )
+    service, repository, connection = _create_chat_service(database)
 
     try:
         if conversation_id is None:
             conversation = repository.create_conversation()
         else:
             try:
-                conversation = repository.get_conversation(
-                    conversation_id
-                )
+                conversation = repository.get_conversation(conversation_id)
             except ConversationNotFoundError:
                 typer.echo(
                     f"Conversazione {conversation_id} non trovata.",
@@ -446,13 +382,8 @@ def chat(
                 )
                 raise typer.Exit(code=1)
 
-        typer.echo(
-            f"ARGO avviato — conversazione "
-            f"{conversation.id}: {conversation.title}"
-        )
-        typer.echo(
-            "Scrivi /help per i comandi."
-        )
+        typer.echo(f"ARGO avviato — conversazione {conversation.id}: {conversation.title}")
+        typer.echo("Scrivi /help per i comandi.")
 
         _print_history(
             repository,
@@ -501,13 +432,9 @@ def chat(
                 )
                 continue
 
-            conversation = repository.get_conversation(
-                conversation.id
-            )
+            conversation = repository.get_conversation(conversation.id)
 
-            typer.echo(
-                f"ARGO: {response.content}"
-            )
+            typer.echo(f"ARGO: {response.content}")
     finally:
         connection.close()
 

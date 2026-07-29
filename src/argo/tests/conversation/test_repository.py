@@ -31,9 +31,7 @@ def repository(
 def test_create_conversation(
     repository: ConversationRepository,
 ) -> None:
-    conversation = repository.create_conversation(
-        "Festival 2026"
-    )
+    conversation = repository.create_conversation("Festival 2026")
 
     assert conversation.id > 0
     assert conversation.title == "Festival 2026"
@@ -44,9 +42,7 @@ def test_create_conversation(
 def test_create_conversation_strips_title(
     repository: ConversationRepository,
 ) -> None:
-    conversation = repository.create_conversation(
-        "   Album nuovo   "
-    )
+    conversation = repository.create_conversation("   Album nuovo   ")
 
     assert conversation.title == "Album nuovo"
 
@@ -102,13 +98,8 @@ def test_list_conversations_can_include_archived(
 
     repository.archive_conversation(first.id)
 
-    conversations = repository.list_conversations(
-        include_archived=True
-    )
-    conversation_ids = {
-        conversation.id
-        for conversation in conversations
-    }
+    conversations = repository.list_conversations(include_archived=True)
+    conversation_ids = {conversation.id for conversation in conversations}
 
     assert conversation_ids == {
         first.id,
@@ -119,9 +110,7 @@ def test_list_conversations_can_include_archived(
 def test_rename_conversation(
     repository: ConversationRepository,
 ) -> None:
-    conversation = repository.create_conversation(
-        "Titolo iniziale"
-    )
+    conversation = repository.create_conversation("Titolo iniziale")
 
     renamed = repository.rename_conversation(
         conversation.id,
@@ -150,12 +139,8 @@ def test_archive_and_restore_conversation(
 ) -> None:
     conversation = repository.create_conversation("Archivio")
 
-    archived = repository.archive_conversation(
-        conversation.id
-    )
-    restored = repository.restore_conversation(
-        conversation.id
-    )
+    archived = repository.archive_conversation(conversation.id)
+    restored = repository.restore_conversation(conversation.id)
 
     assert archived.archived is True
     assert restored.archived is False
@@ -166,9 +151,7 @@ def test_delete_conversation(
 ) -> None:
     conversation = repository.create_conversation("Da eliminare")
 
-    deleted = repository.delete_conversation(
-        conversation.id
-    )
+    deleted = repository.delete_conversation(conversation.id)
 
     assert deleted is True
 
@@ -279,10 +262,7 @@ def test_add_message_rejects_system_role(
 
     with pytest.raises(
         ValueError,
-        match=(
-            "Persistent conversation messages "
-            "cannot use the system role"
-        ),
+        match=("Persistent conversation messages cannot use the system role"),
     ):
         repository.add_message(
             conversation.id,
@@ -315,9 +295,7 @@ def test_add_message_rejects_invalid_metadata(
 
     with pytest.raises(
         ValueError,
-        match=(
-            "Message metadata must be JSON serializable"
-        ),
+        match=("Message metadata must be JSON serializable"),
     ):
         repository.add_message(
             conversation.id,
@@ -406,9 +384,7 @@ def test_clear_messages(
         "Risposta.",
     )
 
-    deleted_count = repository.clear_messages(
-        conversation.id
-    )
+    deleted_count = repository.clear_messages(conversation.id)
 
     assert deleted_count == 2
     assert repository.messages(conversation.id) == []
@@ -518,10 +494,7 @@ def test_messages_support_limit_and_offset(
         offset=1,
     )
 
-    assert [
-        message.content
-        for message in messages
-    ] == [
+    assert [message.content for message in messages] == [
         "Messaggio 1.",
         "Messaggio 2.",
     ]

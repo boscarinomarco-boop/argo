@@ -33,16 +33,10 @@ def import_document(path: Path) -> None:
     result = _service().import_file(path)
 
     if result.duplicate:
-        console.print(
-            f"[yellow]Document already present[/yellow] "
-            f"(id={result.item_id})"
-        )
+        console.print(f"[yellow]Document already present[/yellow] (id={result.item_id})")
         return
 
-    console.print(
-        f"[green]Imported[/green] id={result.item_id} "
-        f"chunks={result.chunk_count}"
-    )
+    console.print(f"[green]Imported[/green] id={result.item_id} chunks={result.chunk_count}")
 
 
 @app.command("list")
@@ -54,16 +48,11 @@ def list_documents() -> None:
     items = repository.list_items()
 
     if not items:
-        console.print(
-            "[yellow]Knowledge base is empty.[/yellow]"
-        )
+        console.print("[yellow]Knowledge base is empty.[/yellow]")
         return
 
     for item in items:
-        console.print(
-            f"{item.id:>4}  {item.title}  "
-            f"({item.source_type.value})"
-        )
+        console.print(f"{item.id:>4}  {item.title}  ({item.source_type.value})")
 
 
 @app.command("search")
@@ -82,10 +71,7 @@ def search(
         "-s",
         min=-1.0,
         max=1.0,
-        help=(
-            "Minimum cosine similarity required. "
-            "Higher values return stricter results."
-        ),
+        help=("Minimum cosine similarity required. Higher values return stricter results."),
     ),
 ) -> None:
     """
@@ -98,13 +84,8 @@ def search(
     )
 
     if not results:
-        console.print(
-            "[yellow]No sufficiently relevant results found.[/yellow]"
-        )
-        console.print(
-            f"[dim]Try lowering --min-score below "
-            f"{minimum_score:.2f}.[/dim]"
-        )
+        console.print("[yellow]No sufficiently relevant results found.[/yellow]")
+        console.print(f"[dim]Try lowering --min-score below {minimum_score:.2f}.[/dim]")
         return
 
     for result in results:

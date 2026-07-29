@@ -340,16 +340,11 @@ class Database:
         with self.connection() as connection:
             columns = {
                 row["name"]
-                for row in connection.execute(
-                    "PRAGMA table_info(knowledge_chunks)"
-                ).fetchall()
+                for row in connection.execute("PRAGMA table_info(knowledge_chunks)").fetchall()
             }
 
             if "embedding" not in columns:
-                connection.execute(
-                    "ALTER TABLE knowledge_chunks "
-                    "ADD COLUMN embedding TEXT"
-                )
+                connection.execute("ALTER TABLE knowledge_chunks ADD COLUMN embedding TEXT")
 
     @staticmethod
     def _read_memory_value(

@@ -236,10 +236,10 @@ class KnowledgeRepository:
         return [self._chunk_from_row(row) for row in rows]
 
     def search_chunks(
-            self,
-            query: str,
-            *,
-            limit: int = 10,
+        self,
+        query: str,
+        *,
+        limit: int = 10,
     ) -> list[KnowledgeChunk]:
         """
         Full-text search over stored knowledge chunks.
@@ -314,7 +314,7 @@ class KnowledgeRepository:
 
     @staticmethod
     def _serialize_embedding(
-            embedding: list[float] | None,
+        embedding: list[float] | None,
     ) -> str | None:
         if embedding is None:
             return None
@@ -323,7 +323,7 @@ class KnowledgeRepository:
 
     @staticmethod
     def _deserialize_embedding(
-            value: str | None,
+        value: str | None,
     ) -> list[float] | None:
         if value is None:
             return None

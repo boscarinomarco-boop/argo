@@ -41,8 +41,7 @@ class OllamaEmbedder(Embedder):
             )
         except ResponseError as error:
             raise RuntimeError(
-                f"Ollama could not generate an embedding with model "
-                f"{self.model!r}: {error}"
+                f"Ollama could not generate an embedding with model {self.model!r}: {error}"
             ) from error
 
         embeddings = response.get("embeddings")
