@@ -122,16 +122,31 @@ def test_send_message_injects_ranked_knowledge_into_prompt() -> None:
         for message in provider.last_request.messages
         if message.role == ChatRole.SYSTEM
     ]
-    knowledge_prompt = next(content for content in system_messages if "knowledge base" in content)
+    knowledge_prompt = next(
+        content
+        for content in system_messages
+        if "knowledge base" in content
+    )
 
     assert "Il festival ARGO si terrà il 9 settembre 2026" in knowledge_prompt
-    assert "similarità=0.920" in knowledge_prompt
+    assert "[K1 | similarità=0.920" in knowledge_prompt
     assert "fonte=festival-plan.txt" in knowledge_prompt
     assert "pagina=3" in knowledge_prompt
-    assert '<documento indice="1">' in knowledge_prompt
+    assert "<documento indice=\"1\">" in knowledge_prompt
+    assert "formato [K1], [K2]" in knowledge_prompt
 
     assert response.content == "La data del festival è il 9 settembre 2026."
     assert response.metadata["retrieved_knowledge"] == 1
+    assert response.metadata["knowledge_sources"] == [
+        {
+            "citation_id": "K1",
+            "knowledge_item_id": 1,
+            "chunk_index": 0,
+            "score": 0.92,
+            "source_uri": "festival-plan.txt",
+            "page_number": 3,
+        }
+    ]
     assert response.metadata["retrieved_memories"] == 0
     assert response.metadata["model"] == "test-model"
     assert response.metadata["prompt_tokens"] == 42
