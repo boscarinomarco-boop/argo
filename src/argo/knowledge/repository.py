@@ -190,9 +190,10 @@ class KnowledgeRepository:
                         content,
                         page_number,
                         token_count,
-                        metadata_json
+                        metadata_json,
+                        embedding
                     )
-                    VALUES (?, ?, ?, ?, ?, ?)
+                    VALUES (?, ?, ?, ?, ?, ?, ?)
                     RETURNING id
                     """,
                     (
@@ -202,6 +203,7 @@ class KnowledgeRepository:
                         chunk.page_number,
                         chunk.token_count,
                         self._serialize_metadata(chunk.metadata),
+                        self._serialize_embedding(chunk.embedding),
                     ),
                 ).fetchone()
                 if row is None:
@@ -214,7 +216,7 @@ class KnowledgeRepository:
         with self.database.connection() as connection:
             rows = connection.execute(
                 """
-                SELECT
+               SELECT
                     id,
                     knowledge_item_id,
                     chunk_index,
@@ -222,12 +224,48 @@ class KnowledgeRepository:
                     page_number,
                     token_count,
                     metadata_json,
+                    embedding,
                     created_at
                 FROM knowledge_chunks
                 WHERE knowledge_item_id = ?
                 ORDER BY chunk_index ASC
                 """,
                 (item_id,),
+            ).fetchall()
+
+        return [self._chunk_from_row(row) for row in rows]
+
+    def search_chunks(
+            self,
+            query: str,
+            *,
+            limit: int = 10,
+    ) -> list[KnowledgeChunk]:
+        """
+        Full-text search over stored knowledge chunks.
+        """
+
+        sql = """
+            SELECT
+                id,
+                knowledge_item_id,
+                chunk_index,
+                content,
+                page_number,
+                token_count,
+                metadata_json,
+                embedding,
+                created_at
+            FROM knowledge_chunks
+            WHERE content LIKE ?
+            ORDER BY knowledge_item_id, chunk_index
+            LIMIT ?
+        """
+
+        with self.database.connection() as connection:
+            rows = connection.execute(
+                sql,
+                (f"%{query}%", limit),
             ).fetchall()
 
         return [self._chunk_from_row(row) for row in rows]
@@ -271,4 +309,23 @@ class KnowledgeRepository:
             token_count=int(row["token_count"]),
             metadata=cls._deserialize_metadata(str(row["metadata_json"])),
             created_at=datetime.fromisoformat(str(row["created_at"])),
+            embedding=cls._deserialize_embedding(row["embedding"]),
         )
+
+    @staticmethod
+    def _serialize_embedding(
+            embedding: list[float] | None,
+    ) -> str | None:
+        if embedding is None:
+            return None
+
+        return json.dumps(embedding)
+
+    @staticmethod
+    def _deserialize_embedding(
+            value: str | None,
+    ) -> list[float] | None:
+        if value is None:
+            return None
+
+        return json.loads(value)

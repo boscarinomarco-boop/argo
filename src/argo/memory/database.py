@@ -22,6 +22,7 @@ class Database:
             self._migrate_memories_table(connection)
             self._create_knowledge_tables(connection)
             self._create_indexes(connection)
+            self._migrate()
 
     def _create_core_tables(self, connection: sqlite3.Connection) -> None:
         """Create tables that do not require schema migration."""
@@ -83,6 +84,7 @@ class Database:
                 ),
                 metadata_json TEXT NOT NULL DEFAULT '{}',
                 created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                embedding TEXT,
                 UNIQUE (knowledge_item_id, chunk_index),
                 FOREIGN KEY (knowledge_item_id)
                     REFERENCES knowledge_items(id)
@@ -333,6 +335,21 @@ class Database:
             ON knowledge_chunks(page_number);
             """
         )
+
+    def _migrate(self) -> None:
+        with self.connection() as connection:
+            columns = {
+                row["name"]
+                for row in connection.execute(
+                    "PRAGMA table_info(knowledge_chunks)"
+                ).fetchall()
+            }
+
+            if "embedding" not in columns:
+                connection.execute(
+                    "ALTER TABLE knowledge_chunks "
+                    "ADD COLUMN embedding TEXT"
+                )
 
     @staticmethod
     def _read_memory_value(

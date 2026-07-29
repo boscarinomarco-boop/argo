@@ -16,6 +16,7 @@ from argo.memory.extractor import MemoryExtractor
 from argo.memory.memory_repository import SemanticMemoryRepository
 from argo.prompt.builder import PromptBuilder
 from argo.services.memory_service import MemoryService
+from argo.cli.knowledge import app as knowledge_app
 
 app = typer.Typer(
     name="argo",
@@ -23,6 +24,10 @@ app = typer.Typer(
     no_args_is_help=True,
 )
 
+app.add_typer(
+    knowledge_app,
+    name="knowledge",
+)
 DEFAULT_DATABASE_PATH = Path.home() / ".argo" / "argo.db"
 
 _EXIT_COMMANDS = {

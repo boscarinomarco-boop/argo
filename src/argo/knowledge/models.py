@@ -40,6 +40,7 @@ class KnowledgeChunk:
     page_number: int | None = None
     token_count: int = 0
     metadata: dict[str, object] = field(default_factory=dict)
+    embedding: list[float] | None = None
     id: int | None = None
     created_at: datetime | None = None
 
