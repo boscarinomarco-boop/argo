@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 from collections.abc import Mapping
 from typing import Protocol, cast
 
@@ -13,7 +15,7 @@ from argo.ai.provider import AIProviderError
 
 
 class OllamaClient(Protocol):
-    """Operations required from the Ollama Python client."""
+    """Chat operations required from the Ollama Python client."""
 
     def chat(
         self,
@@ -24,6 +26,15 @@ class OllamaClient(Protocol):
         options: dict[str, object] | None = None,
     ) -> object:
         """Generate a chat completion."""
+
+        ...
+
+
+class OllamaStatusClient(Protocol):
+    """Status operations required from the Ollama Python client."""
+
+    def list(self) -> object:
+        """List models available on the Ollama server."""
 
         ...
 
@@ -50,6 +61,36 @@ class OllamaProvider:
             self.client = cast(OllamaClient, Client(host=host))
         else:
             self.client = cast(OllamaClient, Client())
+
+    def status(self) -> tuple[bool, str]:
+        """Check whether Ollama is reachable and the configured model exists."""
+
+        try:
+            status_client = cast(OllamaStatusClient, self.client)
+            response = status_client.list()
+        except Exception as error:
+            return False, f"Ollama non raggiungibile: {error}"
+
+        models = self._read_value(response, "models", default=())
+        if not isinstance(models, (list, tuple)):
+            return False, "Ollama ha restituito un elenco modelli non valido."
+
+        installed = {
+            str(
+                self._read_value(
+                    item,
+                    "model",
+                    default=self._read_value(item, "name", default=""),
+                )
+            )
+            for item in models
+        }
+        if self.model not in installed:
+            return False, (
+                f"Il modello '{self.model}' non è installato. Esegui: ollama pull {self.model}"
+            )
+
+        return True, f"Ollama disponibile — modello: {self.model}"
 
     def chat(self, request: ChatRequest) -> ChatResponse:
         """Generate a non-streaming chat response through Ollama."""
