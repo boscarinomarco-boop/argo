@@ -21,6 +21,7 @@ class Database:
             self._create_core_tables(connection)
             self._migrate_memories_table(connection)
             self._create_knowledge_tables(connection)
+            self._create_productivity_tables(connection)
             self._create_indexes(connection)
             self._migrate()
 
@@ -89,6 +90,48 @@ class Database:
                 FOREIGN KEY (knowledge_item_id)
                     REFERENCES knowledge_items(id)
                     ON DELETE CASCADE
+            );
+            """
+        )
+
+    def _create_productivity_tables(
+        self,
+        connection: sqlite3.Connection,
+    ) -> None:
+        """Create local productivity tables."""
+
+        connection.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS tasks (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                title TEXT NOT NULL,
+                due_date TEXT,
+                priority TEXT NOT NULL DEFAULT 'normal' CHECK (
+                    priority IN ('low', 'normal', 'high')
+                ),
+                completed INTEGER NOT NULL DEFAULT 0 CHECK (
+                    completed IN (0, 1)
+                ),
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                completed_at TEXT
+            );
+
+            CREATE TABLE IF NOT EXISTS notes (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                title TEXT NOT NULL,
+                content TEXT NOT NULL,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            );
+
+            CREATE TABLE IF NOT EXISTS agenda_items (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                title TEXT NOT NULL,
+                event_date TEXT NOT NULL,
+                start_time TEXT,
+                end_time TEXT,
+                details TEXT,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
             );
             """
         )
@@ -333,6 +376,15 @@ class Database:
 
             CREATE INDEX IF NOT EXISTS idx_knowledge_chunks_page
             ON knowledge_chunks(page_number);
+
+            CREATE INDEX IF NOT EXISTS idx_tasks_due_date
+            ON tasks(due_date);
+
+            CREATE INDEX IF NOT EXISTS idx_tasks_completed
+            ON tasks(completed);
+
+            CREATE INDEX IF NOT EXISTS idx_agenda_items_event_date
+            ON agenda_items(event_date);
             """
         )
 

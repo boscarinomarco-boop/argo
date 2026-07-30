@@ -4,7 +4,7 @@ ARGO è un assistente AI personale locale progettato per integrare conversazione
 
 ## Stato del progetto
 
-Versione corrente: **v0.10.0**
+Versione corrente: **v0.11.0**
 
 Fase corrente: **MVP Development**
 
@@ -134,3 +134,26 @@ uv run argo forget 1
 
 La chat consolida le memorie alla chiusura della sessione. Identità, posizione,
 relazioni e inferenze ambigue vengono salvate solo dopo conferma esplicita.
+
+
+## Personal Productivity
+
+```bash
+uv run argo task add "Inviare il preventivo" --due 2026-08-01 --priority high
+uv run argo task list
+uv run argo task done 1
+
+uv run argo note add "Idea format" "Puntata settimanale con ospite"
+uv run argo note list
+
+uv run argo agenda add "Riunione" --date 2026-08-01 --start 10:00 --end 11:00
+uv run argo agenda list --date 2026-08-01
+
+uv run argo today --date 2026-08-01
+uv run argo plan-day --date 2026-08-01
+uv run argo export day giornata.md --date 2026-08-01
+uv run argo export all archivio.pdf
+```
+
+I reminder locali non sono inclusi nella v0.11: richiedono uno scheduler affidabile e
+multipiattaforma, previsto in una release successiva.

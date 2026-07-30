@@ -10,7 +10,27 @@ Il progetto usa versionamento semantico per le milestone stabili.
 
 ### Planned
 
-- Personal Productivity v0.11.
+- Agent Execution Loop v0.12.
+
+---
+
+## [0.11.0] — Personal Productivity
+
+### Added
+
+- task locali persistenti con priorità, scadenza e completamento;
+- comandi `argo task add`, `list`, `done` e `remove`;
+- note locali con comandi `argo note add`, `list`, `show` e `remove`;
+- agenda giornaliera con orari opzionali e comandi dedicati;
+- riepilogo `argo today` e pianificazione `argo plan-day`;
+- esportazione giornaliera o completa in Markdown e PDF;
+- tabelle e indici SQLite per task, note e agenda;
+- test unitari per repository, riepilogo ed export.
+
+### Changed
+
+- composition root estesa con `ProductivityService`;
+- versione del package aggiornata a `0.11.0`.
 
 ---
 

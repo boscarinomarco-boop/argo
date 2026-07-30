@@ -2,7 +2,7 @@
 
 Ultimo aggiornamento documentale: **30 luglio 2026**
 
-Versione corrente: **v0.10.2**
+Versione corrente: **v0.11.0**
 
 ## 1. Stato generale
 
@@ -12,7 +12,7 @@ Le fondamenta architetturali principali sono presenti. La priorità non è aggiu
 
 ### Obiettivo immediato
 
-Avviare la milestone Personal Productivity v0.11 dopo la consegna della Memory CLI, che ora include:
+Consolidare la v0.11 Personal Productivity e preparare l’Agent Execution Loop v0.12. ARGO ora include:
 
 - chat interattiva;
 - accesso al modello locale tramite Ollama;
@@ -83,6 +83,16 @@ Capacità introdotte:
 - consolidamento rule-based;
 - adapter per il runtime cognitivo.
 
+### v0.11.0 — Personal Productivity
+
+Capacità introdotte:
+
+- task locali con priorità, scadenza e completamento;
+- note persistenti;
+- agenda giornaliera;
+- riepilogo e pianificazione della giornata;
+- export Markdown e PDF.
+
 ### v0.10.2 — Memory CLI
 
 Capacità introdotte:
@@ -136,7 +146,7 @@ Disponibile:
 
 ### Memory
 
-Stato: **fondazione completa, lifecycle incompleto**
+Stato: **CLI e lifecycle di base disponibili**
 
 Presente:
 
@@ -149,11 +159,8 @@ Presente:
 
 Da completare:
 
-- consolidamento automatico dopo una conversazione;
-- comandi `remember`, `recall`, `forget`;
-- ispezione e correzione del profilo;
 - regole di decadimento;
-- promozione dalla working memory alla memoria persistente.
+- promozione avanzata dalla working memory alla memoria persistente.
 
 ### Cognition
 
@@ -248,16 +255,16 @@ uv run pytest -q
 
 La prossima milestone è:
 
-# v0.10 — Interactive CLI MVP
+# v0.12 — Agent Execution Loop
 
 Criteri minimi di accettazione:
 
-- `argo` avvia una sessione interattiva;
-- ARGO risponde tramite Ollama;
-- la cronologia è mantenuta durante la sessione;
-- il contesto della memoria può essere recuperato;
-- la conoscenza può essere interrogata;
-- l'utente può uscire in modo pulito;
+- decomposizione di un obiettivo in passi verificabili;
+- limite esplicito delle iterazioni;
+- osservazione dell’esito dei tool;
+- recovery controllato dopo errori;
+- approvazione prima delle azioni sensibili;
+- tracciamento dell’esecuzione.
 - gli errori di connessione a Ollama sono leggibili;
 - test, lint e type checking restano verdi.
 

@@ -92,10 +92,20 @@
 
 ### Export
 
-- [ ] Export Markdown.
-- [ ] Export PDF.
+- [x] Export Markdown.
+- [x] Export PDF.
 - [ ] Esportazione delle conversazioni.
 - [ ] Esportazione delle memorie.
+
+### Personal Productivity
+
+- [x] Task locali persistenti.
+- [x] Agenda semplice.
+- [x] Note locali.
+- [x] Riepilogo giornaliero.
+- [x] Pianificazione della giornata.
+- [x] Export Markdown e PDF.
+- [ ] Reminder locali multipiattaforma.
 
 ---
 

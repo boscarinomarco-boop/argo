@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import date, time
 from pathlib import Path
 from typing import Annotated
 
@@ -13,12 +14,23 @@ from argo.conversation.models import Conversation
 from argo.conversation.repository import ConversationNotFoundError, ConversationRepository
 from argo.memory.models import Memory, MemoryCategory
 from argo.memory.retrieval import MemoryRetriever
+from argo.productivity.models import TaskPriority
+from argo.productivity.repository import ProductivityNotFoundError
+
+task_app = typer.Typer(help="Gestisce i task locali.", no_args_is_help=True)
+note_app = typer.Typer(help="Gestisce le note locali.", no_args_is_help=True)
+agenda_app = typer.Typer(help="Gestisce l'agenda locale.", no_args_is_help=True)
+export_app = typer.Typer(help="Esporta i dati di produttività.", no_args_is_help=True)
 
 app = typer.Typer(
     name="argo",
     help="ARGO Personal AI Operating System.",
     no_args_is_help=True,
 )
+app.add_typer(task_app, name="task")
+app.add_typer(note_app, name="note")
+app.add_typer(agenda_app, name="agenda")
+app.add_typer(export_app, name="export")
 
 _EXIT_COMMANDS = {"/exit", "/quit", "exit", "quit"}
 
@@ -171,6 +183,354 @@ def _summarize_document(application: Application, path: Path) -> str:
         )
     )
     return application.provider.chat(request).message.content
+
+
+def _parse_date(value: str) -> date:
+    try:
+        return date.fromisoformat(value)
+    except ValueError:
+        raise typer.BadParameter("Usa una data nel formato YYYY-MM-DD.") from None
+
+
+def _parse_time(value: str | None) -> time | None:
+    if value is None:
+        return None
+    try:
+        return time.fromisoformat(value)
+    except ValueError:
+        raise typer.BadParameter("Usa un orario nel formato HH:MM.") from None
+
+
+def _parse_priority(value: str) -> TaskPriority:
+    try:
+        return TaskPriority(value.strip().lower())
+    except ValueError:
+        raise typer.BadParameter("Priorità non valida: low, normal o high.") from None
+
+
+def _productivity_application(database: Path) -> Application:
+    return _open_application(database, settings.ollama_model, settings.ollama_host)
+
+
+@task_app.command("add")
+def task_add(
+    title: Annotated[str, typer.Argument(help="Titolo del task.")],
+    due: Annotated[str | None, typer.Option("--due", help="Scadenza YYYY-MM-DD.")] = None,
+    priority: Annotated[str, typer.Option("--priority", "-p")] = TaskPriority.NORMAL.value,
+    database: Annotated[Path, typer.Option("--database", "-d")] = settings.database_path,
+) -> None:
+    """Create a local task."""
+
+    application = _productivity_application(database)
+    try:
+        task = application.productivity.repository.add_task(
+            title,
+            due_date=_parse_date(due) if due else None,
+            priority=_parse_priority(priority),
+        )
+        typer.echo(f"Task {task.id} creato: {task.title}")
+    except ValueError as error:
+        typer.echo(str(error), err=True)
+        raise typer.Exit(code=1) from None
+    finally:
+        application.close()
+
+
+@task_app.command("list")
+def task_list(
+    all_tasks: Annotated[bool, typer.Option("--all", help="Include i task completati.")] = False,
+    due: Annotated[str | None, typer.Option("--due", help="Filtra per YYYY-MM-DD.")] = None,
+    database: Annotated[Path, typer.Option("--database", "-d")] = settings.database_path,
+) -> None:
+    """List local tasks."""
+
+    application = _productivity_application(database)
+    try:
+        tasks = application.productivity.repository.list_tasks(
+            include_completed=all_tasks,
+            due_date=_parse_date(due) if due else None,
+        )
+        if not tasks:
+            typer.echo("Nessun task.")
+            return
+        for task in tasks:
+            marker = "x" if task.completed else " "
+            due_label = f" — {task.due_date.isoformat()}" if task.due_date else ""
+            typer.echo(f"{task.id}. [{marker}] {task.title} [{task.priority.value}]{due_label}")
+    finally:
+        application.close()
+
+
+@task_app.command("done")
+def task_done(
+    task_id: Annotated[int, typer.Argument(min=1)],
+    database: Annotated[Path, typer.Option("--database", "-d")] = settings.database_path,
+) -> None:
+    """Mark a task as completed."""
+
+    application = _productivity_application(database)
+    try:
+        task = application.productivity.repository.complete_task(task_id)
+        typer.echo(f"Task {task.id} completato: {task.title}")
+    except ProductivityNotFoundError as error:
+        typer.echo(str(error), err=True)
+        raise typer.Exit(code=1) from None
+    finally:
+        application.close()
+
+
+@task_app.command("remove")
+def task_remove(
+    task_id: Annotated[int, typer.Argument(min=1)],
+    force: Annotated[bool, typer.Option("--yes", "-y")] = False,
+    database: Annotated[Path, typer.Option("--database", "-d")] = settings.database_path,
+) -> None:
+    """Delete a task."""
+
+    if not force and not typer.confirm(f"Eliminare il task {task_id}?", default=False):
+        typer.echo("Operazione annullata.")
+        return
+    application = _productivity_application(database)
+    try:
+        application.productivity.repository.delete_task(task_id)
+        typer.echo(f"Task {task_id} eliminato.")
+    except ProductivityNotFoundError as error:
+        typer.echo(str(error), err=True)
+        raise typer.Exit(code=1) from None
+    finally:
+        application.close()
+
+
+@note_app.command("add")
+def note_add(
+    title: Annotated[str, typer.Argument(help="Titolo della nota.")],
+    content: Annotated[str, typer.Argument(help="Contenuto della nota.")],
+    database: Annotated[Path, typer.Option("--database", "-d")] = settings.database_path,
+) -> None:
+    """Create a local note."""
+
+    application = _productivity_application(database)
+    try:
+        note = application.productivity.repository.add_note(title, content)
+        typer.echo(f"Nota {note.id} salvata: {note.title}")
+    except ValueError as error:
+        typer.echo(str(error), err=True)
+        raise typer.Exit(code=1) from None
+    finally:
+        application.close()
+
+
+@note_app.command("list")
+def note_list(
+    database: Annotated[Path, typer.Option("--database", "-d")] = settings.database_path,
+) -> None:
+    """List local notes."""
+
+    application = _productivity_application(database)
+    try:
+        notes = application.productivity.repository.list_notes()
+        if not notes:
+            typer.echo("Nessuna nota.")
+            return
+        for note in notes:
+            preview = " ".join(note.content.split())[:80]
+            typer.echo(f"{note.id}. {note.title} — {preview}")
+    finally:
+        application.close()
+
+
+@note_app.command("show")
+def note_show(
+    note_id: Annotated[int, typer.Argument(min=1)],
+    database: Annotated[Path, typer.Option("--database", "-d")] = settings.database_path,
+) -> None:
+    """Show one note."""
+
+    application = _productivity_application(database)
+    try:
+        note = application.productivity.repository.get_note(note_id)
+        typer.echo(f"# {note.title}\n\n{note.content}")
+    except ProductivityNotFoundError as error:
+        typer.echo(str(error), err=True)
+        raise typer.Exit(code=1) from None
+    finally:
+        application.close()
+
+
+@note_app.command("remove")
+def note_remove(
+    note_id: Annotated[int, typer.Argument(min=1)],
+    force: Annotated[bool, typer.Option("--yes", "-y")] = False,
+    database: Annotated[Path, typer.Option("--database", "-d")] = settings.database_path,
+) -> None:
+    """Delete one note."""
+
+    if not force and not typer.confirm(f"Eliminare la nota {note_id}?", default=False):
+        typer.echo("Operazione annullata.")
+        return
+    application = _productivity_application(database)
+    try:
+        application.productivity.repository.delete_note(note_id)
+        typer.echo(f"Nota {note_id} eliminata.")
+    except ProductivityNotFoundError as error:
+        typer.echo(str(error), err=True)
+        raise typer.Exit(code=1) from None
+    finally:
+        application.close()
+
+
+@agenda_app.command("add")
+def agenda_add(
+    title: Annotated[str, typer.Argument(help="Titolo dell'appuntamento.")],
+    day: Annotated[str, typer.Option("--date", help="Data YYYY-MM-DD.")],
+    start: Annotated[str | None, typer.Option("--start", help="Ora HH:MM.")] = None,
+    end: Annotated[str | None, typer.Option("--end", help="Ora HH:MM.")] = None,
+    details: Annotated[str | None, typer.Option("--details")] = None,
+    database: Annotated[Path, typer.Option("--database", "-d")] = settings.database_path,
+) -> None:
+    """Add an agenda item."""
+
+    application = _productivity_application(database)
+    try:
+        item = application.productivity.repository.add_agenda_item(
+            title,
+            event_date=_parse_date(day),
+            start_time=_parse_time(start),
+            end_time=_parse_time(end),
+            details=details,
+        )
+        typer.echo(f"Appuntamento {item.id} creato: {item.title}")
+    except ValueError as error:
+        typer.echo(str(error), err=True)
+        raise typer.Exit(code=1) from None
+    finally:
+        application.close()
+
+
+@agenda_app.command("list")
+def agenda_list(
+    day: Annotated[str | None, typer.Option("--date", help="Data YYYY-MM-DD.")] = None,
+    database: Annotated[Path, typer.Option("--database", "-d")] = settings.database_path,
+) -> None:
+    """List agenda items for one day."""
+
+    application = _productivity_application(database)
+    try:
+        selected_day = _parse_date(day) if day else date.today()
+        items = application.productivity.repository.list_agenda(selected_day)
+        if not items:
+            typer.echo("Nessun appuntamento.")
+            return
+        for item in items:
+            time_label = item.start_time.strftime("%H:%M") if item.start_time else "Tutto il giorno"
+            if item.end_time:
+                time_label += f"–{item.end_time.strftime('%H:%M')}"
+            typer.echo(f"{item.id}. {time_label} — {item.title}")
+    finally:
+        application.close()
+
+
+@agenda_app.command("remove")
+def agenda_remove(
+    item_id: Annotated[int, typer.Argument(min=1)],
+    force: Annotated[bool, typer.Option("--yes", "-y")] = False,
+    database: Annotated[Path, typer.Option("--database", "-d")] = settings.database_path,
+) -> None:
+    """Delete an agenda item."""
+
+    if not force and not typer.confirm(f"Eliminare l'appuntamento {item_id}?", default=False):
+        typer.echo("Operazione annullata.")
+        return
+    application = _productivity_application(database)
+    try:
+        application.productivity.repository.delete_agenda_item(item_id)
+        typer.echo(f"Appuntamento {item_id} eliminato.")
+    except ProductivityNotFoundError as error:
+        typer.echo(str(error), err=True)
+        raise typer.Exit(code=1) from None
+    finally:
+        application.close()
+
+
+@app.command("today")
+def today_summary(
+    day: Annotated[str | None, typer.Option("--date", help="Data YYYY-MM-DD.")] = None,
+    database: Annotated[Path, typer.Option("--database", "-d")] = settings.database_path,
+) -> None:
+    """Show the daily agenda and tasks."""
+
+    application = _productivity_application(database)
+    try:
+        selected_day = _parse_date(day) if day else date.today()
+        typer.echo(application.productivity.render_day(selected_day))
+    finally:
+        application.close()
+
+
+@app.command("plan-day")
+def plan_day(
+    day: Annotated[str | None, typer.Option("--date", help="Data YYYY-MM-DD.")] = None,
+    database: Annotated[Path, typer.Option("--database", "-d")] = settings.database_path,
+) -> None:
+    """Print a practical plan for one day."""
+
+    application = _productivity_application(database)
+    try:
+        selected_day = _parse_date(day) if day else date.today()
+        overview = application.productivity.overview(selected_day)
+        typer.echo(f"Piano del {overview.day.isoformat()}")
+        if overview.agenda:
+            typer.echo("\nBlocchi fissi:")
+            for item in overview.agenda:
+                label = item.start_time.strftime("%H:%M") if item.start_time else "giornata"
+                typer.echo(f"- {label}: {item.title}")
+        typer.echo("\nPriorità:")
+        priorities = list(overview.due_tasks) or list(overview.open_tasks[:3])
+        if priorities:
+            for index, task in enumerate(priorities[:3], start=1):
+                typer.echo(f"{index}. {task.title}")
+        else:
+            typer.echo("- Nessun task aperto.")
+    finally:
+        application.close()
+
+
+@export_app.command("day")
+def export_day(
+    destination: Annotated[Path, typer.Argument(help="File .md o .pdf di destinazione.")],
+    day: Annotated[str | None, typer.Option("--date", help="Data YYYY-MM-DD.")] = None,
+    database: Annotated[Path, typer.Option("--database", "-d")] = settings.database_path,
+) -> None:
+    """Export one daily overview to Markdown or PDF."""
+
+    application = _productivity_application(database)
+    try:
+        pdf = destination.suffix.lower() == ".pdf"
+        if destination.suffix.lower() not in {".md", ".pdf"}:
+            raise typer.BadParameter("La destinazione deve terminare con .md o .pdf.")
+        selected_day = _parse_date(day) if day else date.today()
+        path = application.productivity.export_day(selected_day, destination, pdf=pdf)
+        typer.echo(f"Esportato: {path}")
+    finally:
+        application.close()
+
+
+@export_app.command("all")
+def export_all(
+    destination: Annotated[Path, typer.Argument(help="File .md o .pdf di destinazione.")],
+    database: Annotated[Path, typer.Option("--database", "-d")] = settings.database_path,
+) -> None:
+    """Export tasks and notes to Markdown or PDF."""
+
+    application = _productivity_application(database)
+    try:
+        pdf = destination.suffix.lower() == ".pdf"
+        if destination.suffix.lower() not in {".md", ".pdf"}:
+            raise typer.BadParameter("La destinazione deve terminare con .md o .pdf.")
+        path = application.productivity.export_all(destination, pdf=pdf)
+        typer.echo(f"Esportato: {path}")
+    finally:
+        application.close()
 
 
 @app.command()

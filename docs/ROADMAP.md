@@ -83,7 +83,7 @@ Obiettivo: rendere visibile e controllabile ciò che ARGO ricorda.
 
 ---
 
-## v0.11 — Personal Productivity
+## v0.11 — Personal Productivity ✅
 
 Obiettivo: usare ARGO per il lavoro quotidiano.
 

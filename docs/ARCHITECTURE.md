@@ -235,3 +235,15 @@ Nel repository dovrebbero essere presenti documenti dedicati a:
 - ADR.
 
 Quando un file cambia nome, aggiornare questo indice senza duplicarne il contenuto.
+
+## Personal Productivity
+
+La v0.11 aggiunge un modulo locale e deterministico in `argo.productivity`:
+
+- `ProductivityRepository` persiste task, note e appuntamenti nello stesso database SQLite;
+- `ProductivityService` costruisce viste giornaliere ed esportazioni;
+- la CLI resta il livello di presentazione e non contiene query SQL;
+- l'export PDF usa un writer testuale minimale senza nuove dipendenze runtime.
+
+Il modulo non dipende da Ollama. Task, agenda, note e export restano disponibili anche
+quando il modello locale non è in esecuzione.
