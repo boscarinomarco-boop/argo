@@ -52,6 +52,14 @@ class MemoryService:
         self.engine = engine
         self.repository = repository
 
+    def extract(self, text: str) -> list[Memory]:
+        """Extract candidate memories without persisting them."""
+
+        if not text.strip():
+            return []
+
+        return self.engine.extract(text)
+
     def learn(
         self,
         text: str,

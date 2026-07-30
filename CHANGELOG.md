@@ -10,7 +10,28 @@ Il progetto usa versionamento semantico per le milestone stabili.
 
 ### Planned
 
-- Memory CLI v0.10.2.
+- Personal Productivity v0.11.
+
+---
+
+## [0.10.2] — Memory CLI
+
+### Added
+
+- comando `argo remember TEXT` con categoria esplicita;
+- comando `argo recall QUERY` con ranking e limite configurabile;
+- comando `argo memories` con filtro per categoria;
+- comando `argo forget ID` con conferma o opzione `--yes`;
+- comando `argo profile` per ispezionare il profilo semantico;
+- accesso a `MemoryService` e `MemoryRetriever` dalla composition root;
+- estrazione delle memorie senza persistenza per il consolidamento controllato.
+
+### Changed
+
+- la chat consolida le memorie alla chiusura della sessione;
+- identità, posizione, relazioni e inferenze a bassa confidenza richiedono conferma;
+- `ChatService.send_message()` consente di disattivare l'apprendimento immediato;
+- versione del package aggiornata a `0.10.2`.
 
 ---
 

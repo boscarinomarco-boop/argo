@@ -39,7 +39,7 @@
 - [x] Creare una composition root.
 - [x] Collegare database.
 - [x] Collegare KnowledgeService.
-- [ ] Collegare CognitiveMemoryService.
+- [x] Collegare CognitiveMemoryService.
 - [ ] Collegare CognitiveKernel.
 - [x] Collegare LLM adapter.
 - [x] Evitare istanziazioni duplicate dei servizi.
@@ -50,7 +50,7 @@
 - [x] Definire il prompt di sistema iniziale.
 - [x] Limitare la dimensione del contesto.
 - [x] Aggiungere identificatore di sessione.
-- [ ] Consolidare la memoria a fine sessione.
+- [x] Consolidare la memoria a fine sessione.
 
 ### Qualità
 
@@ -80,15 +80,15 @@
 
 ### Memory
 
-- [ ] `argo remember TEXT`.
-- [ ] `argo recall QUERY`.
-- [ ] `argo memories`.
-- [ ] `argo forget ID`.
-- [ ] `argo profile`.
-- [ ] Conferma prima di salvare inferenze sensibili.
+- [x] `argo remember TEXT`.
+- [x] `argo recall QUERY`.
+- [x] `argo memories`.
+- [x] `argo forget ID`.
+- [x] `argo profile`.
+- [x] Conferma prima di salvare inferenze sensibili.
 - [ ] Decadimento della working memory.
-- [ ] Aggiornamento del profilo.
-- [ ] Consolidamento automatico.
+- [x] Aggiornamento del profilo.
+- [x] Consolidamento automatico.
 
 ### Export
 

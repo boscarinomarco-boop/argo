@@ -120,3 +120,17 @@ per impostazione predefinita `nomic-embed-text`:
 ```bash
 ollama pull nomic-embed-text
 ```
+
+
+## Memory CLI
+
+```bash
+uv run argo remember "Preferisco risposte precise" --category preference
+uv run argo recall "Come preferisco le risposte?"
+uv run argo memories
+uv run argo profile
+uv run argo forget 1
+```
+
+La chat consolida le memorie alla chiusura della sessione. Identità, posizione,
+relazioni e inferenze ambigue vengono salvate solo dopo conferma esplicita.

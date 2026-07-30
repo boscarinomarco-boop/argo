@@ -60,7 +60,7 @@ Obiettivo: rendere utilizzabile la conoscenza locale.
 
 ---
 
-## v0.10.2 — Memory CLI
+## v0.10.2 — Memory CLI ✅
 
 Obiettivo: rendere visibile e controllabile ciò che ARGO ricorda.
 

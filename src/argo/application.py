@@ -13,6 +13,7 @@ from argo.knowledge.service import KnowledgeService
 from argo.memory.database import Database
 from argo.memory.extractor import MemoryExtractor
 from argo.memory.memory_repository import SemanticMemoryRepository
+from argo.memory.retrieval import MemoryRetriever
 from argo.prompt.builder import PromptBuilder
 from argo.services.memory_service import MemoryService
 
@@ -25,6 +26,8 @@ class Application:
     conversations: ConversationRepository
     provider: OllamaProvider
     knowledge: KnowledgeService
+    memory: MemoryService
+    memory_retriever: MemoryRetriever
     connection: sqlite3.Connection
     database_path: Path
 
@@ -61,11 +64,13 @@ def create_application(
         model=model or settings.ollama_model,
         host=host or settings.ollama_host,
     )
+    memory_retriever = MemoryRetriever()
     chat = ChatService(
         repository=conversations,
         prompt_builder=PromptBuilder(),
         ai_provider=provider,
         memory_service=memory_service,
+        memory_retriever=memory_retriever,
         knowledge_service=knowledge_service,
     )
 
@@ -74,6 +79,8 @@ def create_application(
         conversations=conversations,
         provider=provider,
         knowledge=knowledge_service,
+        memory=memory_service,
+        memory_retriever=memory_retriever,
         connection=connection,
         database_path=resolved_database_path,
     )

@@ -41,6 +41,8 @@ class ChatService:
         self,
         conversation_id: int,
         user_message: str,
+        *,
+        learn_memories: bool = True,
     ) -> ConversationMessage:
         normalized_message = user_message.strip()
 
@@ -53,10 +55,11 @@ class ChatService:
             content=normalized_message,
         )
 
-        self._memory_service.learn(
-            text=normalized_message,
-            source_conversation_id=conversation_id,
-        )
+        if learn_memories:
+            self._memory_service.learn(
+                text=normalized_message,
+                source_conversation_id=conversation_id,
+            )
 
         history = self._repository.messages(
             conversation_id=conversation_id,

@@ -238,3 +238,28 @@ def test_forget_deletes_memory() -> None:
     service.forget(12)
 
     assert repository.deleted_ids == [12]
+
+
+def test_extract_returns_candidates_without_persisting() -> None:
+    candidate = Memory(
+        category=MemoryCategory.PREFERENCE,
+        value="Risposte precise",
+    )
+    engine = FakeMemoryEngine([candidate])
+    repository = FakeMemoryRepository()
+    service = MemoryService(engine=engine, repository=repository)
+
+    result = service.extract("Preferisco risposte precise.")
+
+    assert result == [candidate]
+    assert engine.received_texts == ["Preferisco risposte precise."]
+    assert repository.memories == []
+
+
+def test_extract_ignores_empty_text() -> None:
+    engine = FakeMemoryEngine()
+    repository = FakeMemoryRepository()
+    service = MemoryService(engine=engine, repository=repository)
+
+    assert service.extract("   ") == []
+    assert engine.received_texts == []

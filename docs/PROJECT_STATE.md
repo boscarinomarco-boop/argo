@@ -2,7 +2,7 @@
 
 Ultimo aggiornamento documentale: **30 luglio 2026**
 
-Versione corrente: **v0.10.1**
+Versione corrente: **v0.10.2**
 
 ## 1. Stato generale
 
@@ -12,7 +12,7 @@ Le fondamenta architetturali principali sono presenti. La priorità non è aggiu
 
 ### Obiettivo immediato
 
-Avviare la Memory CLI v0.10.2 dopo la consegna della Knowledge CLI, che ora include:
+Avviare la milestone Personal Productivity v0.11 dopo la consegna della Memory CLI, che ora include:
 
 - chat interattiva;
 - accesso al modello locale tramite Ollama;
@@ -82,6 +82,17 @@ Capacità introdotte:
 - retrieval pesato;
 - consolidamento rule-based;
 - adapter per il runtime cognitivo.
+
+### v0.10.2 — Memory CLI
+
+Capacità introdotte:
+
+- memorizzazione manuale categorizzata;
+- richiamo con ranking;
+- elenco, filtro ed eliminazione delle memorie;
+- profilo semantico ispezionabile;
+- consolidamento a fine chat;
+- conferma per memorie sensibili o ambigue.
 
 ### v0.9.0 — Cognitive Kernel
 
