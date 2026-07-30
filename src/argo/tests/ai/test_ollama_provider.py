@@ -267,3 +267,25 @@ def test_provider_rejects_empty_model_name() -> None:
             model="   ",
             client=client,
         )
+
+
+def test_status_reports_available_model() -> None:
+    client = FakeOllamaClient()
+    client.list = lambda: {"models": [{"model": "qwen3"}]}  # type: ignore[attr-defined]
+    provider = OllamaProvider(model="qwen3", client=client)
+
+    available, message = provider.status()
+
+    assert available is True
+    assert "qwen3" in message
+
+
+def test_status_reports_missing_model() -> None:
+    client = FakeOllamaClient()
+    client.list = lambda: {"models": [{"model": "llama3.2"}]}  # type: ignore[attr-defined]
+    provider = OllamaProvider(model="qwen3", client=client)
+
+    available, message = provider.status()
+
+    assert available is False
+    assert "ollama pull qwen3" in message

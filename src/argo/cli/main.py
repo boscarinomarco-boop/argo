@@ -1,24 +1,15 @@
-import sqlite3
+from __future__ import annotations
+
 from pathlib import Path
 from typing import Annotated
 
 import typer
 
-from argo.ai.providers.ollama import OllamaProvider
-from argo.chat.service import ChatService
-from argo.cli.knowledge import app as knowledge_app
+from argo.ai.provider import AIProviderError
+from argo.application import Application, create_application
+from argo.config import settings
 from argo.conversation.models import Conversation
-from argo.conversation.repository import (
-    ConversationNotFoundError,
-    ConversationRepository,
-)
-from argo.knowledge.repository import KnowledgeRepository
-from argo.knowledge.service import KnowledgeService
-from argo.memory.database import Database
-from argo.memory.extractor import MemoryExtractor
-from argo.memory.memory_repository import SemanticMemoryRepository
-from argo.prompt.builder import PromptBuilder
-from argo.services.memory_service import MemoryService
+from argo.conversation.repository import ConversationNotFoundError, ConversationRepository
 
 app = typer.Typer(
     name="argo",
@@ -26,18 +17,7 @@ app = typer.Typer(
     no_args_is_help=True,
 )
 
-app.add_typer(
-    knowledge_app,
-    name="knowledge",
-)
-DEFAULT_DATABASE_PATH = Path.home() / ".argo" / "argo.db"
-
-_EXIT_COMMANDS = {
-    "/exit",
-    "/quit",
-    "exit",
-    "quit",
-}
+_EXIT_COMMANDS = {"/exit", "/quit", "exit", "quit"}
 
 
 @app.callback()
@@ -45,50 +25,32 @@ def main() -> None:
     """ARGO Personal AI Operating System."""
 
 
-def _create_chat_service(
-    database_path: Path,
-) -> tuple[
-    ChatService,
-    ConversationRepository,
-    sqlite3.Connection,
-]:
-    database_path.parent.mkdir(
-        parents=True,
-        exist_ok=True,
-    )
+def _open_application(database: Path, model: str, host: str) -> Application:
+    try:
+        return create_application(database_path=database, model=model, host=host)
+    except Exception as error:
+        typer.echo(f"Impossibile avviare ARGO: {error}", err=True)
+        raise typer.Exit(code=1) from None
 
-    connection = sqlite3.connect(database_path)
 
-    conversation_repository = ConversationRepository(connection)
+def _resolve_conversation(
+    repository: ConversationRepository,
+    conversation_id: int | None,
+) -> Conversation:
+    if conversation_id is None:
+        return repository.create_conversation()
 
-    memory_database = Database(database_path)
-    memory_database.initialize()
+    try:
+        conversation = repository.get_conversation(conversation_id)
+    except ConversationNotFoundError:
+        typer.echo(f"Conversazione {conversation_id} non trovata.", err=True)
+        raise typer.Exit(code=1) from None
 
-    memory_repository = SemanticMemoryRepository(memory_database)
+    if conversation.archived:
+        typer.echo("La conversazione richiesta è archiviata.", err=True)
+        raise typer.Exit(code=1)
 
-    memory_service = MemoryService(
-        engine=MemoryExtractor(),
-        repository=memory_repository,
-    )
-
-    knowledge_repository = KnowledgeRepository(memory_database)
-    knowledge_service = KnowledgeService(
-        repository=knowledge_repository,
-    )
-
-    service = ChatService(
-        repository=conversation_repository,
-        prompt_builder=PromptBuilder(),
-        ai_provider=OllamaProvider(),
-        memory_service=memory_service,
-        knowledge_service=knowledge_service,
-    )
-
-    return (
-        service,
-        conversation_repository,
-        connection,
-    )
+    return conversation
 
 
 def _print_help() -> None:
@@ -97,346 +59,124 @@ def _print_help() -> None:
             [
                 "",
                 "Comandi disponibili:",
-                "/new [titolo]       Crea una nuova conversazione",
-                "/list               Elenca le conversazioni attive",
-                "/list all           Include le conversazioni archiviate",
-                "/switch <id>        Passa a una conversazione",
-                "/rename <titolo>    Rinomina la conversazione corrente",
-                "/archive            Archivia la conversazione corrente",
-                "/restore <id>       Ripristina una conversazione archiviata",
-                "/delete             Elimina la conversazione corrente",
-                "/clear              Elimina i messaggi della conversazione",
-                "/current            Mostra la conversazione corrente",
-                "/help               Mostra questo elenco",
-                "/exit               Esce da ARGO",
+                "/help            Mostra questo elenco",
+                "/status          Verifica Ollama, modello e sessione",
+                "/clear           Elimina la cronologia corrente",
+                "/exit            Esce da ARGO",
                 "",
             ]
         )
     )
 
 
-def _print_conversation(
-    conversation: Conversation,
-    *,
-    current_id: int | None = None,
-) -> None:
-    marker = "*" if conversation.id == current_id else " "
-    status = "archiviata" if conversation.archived else "attiva"
-
-    typer.echo(f"{marker} {conversation.id}: {conversation.title} [{status}]")
-
-
-def _print_conversations(
-    repository: ConversationRepository,
-    *,
-    current_id: int,
-    include_archived: bool = False,
-) -> None:
-    conversations = repository.list_conversations(
-        include_archived=include_archived,
-    )
-
-    if not conversations:
-        typer.echo("Nessuna conversazione trovata.")
-        return
-
-    typer.echo("Conversazioni:")
-
-    for conversation in conversations:
-        _print_conversation(
-            conversation,
-            current_id=current_id,
-        )
-
-
-def _print_history(
-    repository: ConversationRepository,
-    conversation_id: int,
-) -> None:
-    messages = repository.messages(
-        conversation_id=conversation_id,
-    )
-
-    if not messages:
-        return
-
-    typer.echo()
-
-    for message in messages:
-        speaker = "Tu" if message.role.value == "user" else "ARGO"
-
-        typer.echo(f"{speaker}: {message.content}")
-
-    typer.echo()
-
-
-def _parse_conversation_id(value: str) -> int | None:
-    try:
-        conversation_id = int(value)
-    except ValueError:
-        typer.echo("L'id deve essere un numero intero.")
-        return None
-
-    if conversation_id <= 0:
-        typer.echo("L'id deve essere positivo.")
-        return None
-
-    return conversation_id
+def _print_status(application: Application, conversation: Conversation) -> None:
+    available, message = application.provider.status()
+    marker = "OK" if available else "ERRORE"
+    typer.echo(f"[{marker}] {message}")
+    typer.echo(f"Database: {application.database_path}")
+    typer.echo(f"Sessione: {conversation.id} — {conversation.title}")
+    typer.echo(f"Messaggi: {len(application.conversations.messages(conversation.id))}")
 
 
 def _handle_command(
     command: str,
     *,
-    repository: ConversationRepository,
-    current_conversation: Conversation,
-) -> tuple[Conversation, bool]:
-    parts = command.split(
-        maxsplit=1,
-    )
-
-    command_name = parts[0].lower()
-    argument = parts[1].strip() if len(parts) > 1 else ""
-
-    if command_name in _EXIT_COMMANDS:
-        return current_conversation, True
-
-    if command_name == "/help":
+    application: Application,
+    conversation: Conversation,
+) -> bool:
+    normalized = command.strip().lower()
+    if normalized in _EXIT_COMMANDS:
+        return True
+    if normalized == "/help":
         _print_help()
-        return current_conversation, False
-
-    if command_name == "/current":
-        _print_conversation(
-            current_conversation,
-            current_id=current_conversation.id,
-        )
-        return current_conversation, False
-
-    if command_name == "/list":
-        include_archived = argument.lower() == "all"
-
-        _print_conversations(
-            repository,
-            current_id=current_conversation.id,
-            include_archived=include_archived,
-        )
-
-        return current_conversation, False
-
-    if command_name == "/new":
-        title = argument or "Nuova conversazione"
-        conversation = repository.create_conversation(
-            title=title,
-        )
-
-        typer.echo(f"Nuova conversazione: {conversation.id} — {conversation.title}")
-
-        return conversation, False
-
-    if command_name == "/switch":
-        if not argument:
-            typer.echo("Uso: /switch <id>")
-            return current_conversation, False
-
-        conversation_id = _parse_conversation_id(argument)
-
-        if conversation_id is None:
-            return current_conversation, False
-
-        try:
-            conversation = repository.get_conversation(conversation_id)
-        except ConversationNotFoundError:
-            typer.echo(f"Conversazione {conversation_id} non trovata.")
-            return current_conversation, False
-
-        if conversation.archived:
-            typer.echo("La conversazione è archiviata. Usa /restore <id>.")
-            return current_conversation, False
-
-        typer.echo(f"Conversazione attiva: {conversation.id} — {conversation.title}")
-
-        _print_history(
-            repository,
-            conversation.id,
-        )
-
-        return conversation, False
-
-    if command_name == "/rename":
-        if not argument:
-            typer.echo("Uso: /rename <titolo>")
-            return current_conversation, False
-
-        conversation = repository.rename_conversation(
-            conversation_id=current_conversation.id,
-            title=argument,
-        )
-
-        typer.echo(f"Conversazione rinominata: {conversation.title}")
-
-        return conversation, False
-
-    if command_name == "/archive":
-        repository.archive_conversation(current_conversation.id)
-
-        conversation = repository.create_conversation()
-
-        typer.echo(f"Conversazione archiviata. Nuova conversazione: {conversation.id}")
-
-        return conversation, False
-
-    if command_name == "/restore":
-        if not argument:
-            typer.echo("Uso: /restore <id>")
-            return current_conversation, False
-
-        conversation_id = _parse_conversation_id(argument)
-
-        if conversation_id is None:
-            return current_conversation, False
-
-        try:
-            restored = repository.restore_conversation(conversation_id)
-        except ConversationNotFoundError:
-            typer.echo(f"Conversazione {conversation_id} non trovata.")
-            return current_conversation, False
-
-        typer.echo(f"Conversazione ripristinata: {restored.id} — {restored.title}")
-
-        return current_conversation, False
-
-    if command_name == "/delete":
-        confirmed = typer.confirm(f"Eliminare definitivamente '{current_conversation.title}'?")
-
-        if not confirmed:
-            typer.echo("Eliminazione annullata.")
-            return current_conversation, False
-
-        repository.delete_conversation(current_conversation.id)
-
-        conversation = repository.create_conversation()
-
-        typer.echo(f"Conversazione eliminata. Nuova conversazione: {conversation.id}")
-
-        return conversation, False
-
-    if command_name == "/clear":
-        confirmed = typer.confirm("Eliminare tutti i messaggi della conversazione corrente?")
-
-        if not confirmed:
-            typer.echo("Operazione annullata.")
-            return current_conversation, False
-
-        deleted_messages = repository.clear_messages(current_conversation.id)
-
-        current_conversation = repository.get_conversation(current_conversation.id)
-
-        typer.echo(f"Messaggi eliminati: {deleted_messages}")
-
-        return current_conversation, False
+        return False
+    if normalized == "/status":
+        _print_status(application, conversation)
+        return False
+    if normalized == "/clear":
+        deleted = application.conversations.clear_messages(conversation.id)
+        typer.echo(f"Cronologia eliminata: {deleted} messaggi.")
+        return False
 
     typer.echo("Comando sconosciuto. Usa /help.")
+    return False
 
-    return current_conversation, False
+
+def _send(application: Application, conversation: Conversation, content: str) -> str:
+    try:
+        return application.chat.send_message(
+            conversation_id=conversation.id,
+            user_message=content,
+        ).content
+    except AIProviderError as error:
+        typer.echo(f"Errore Ollama: {error}", err=True)
+        raise typer.Exit(code=2) from None
+    except Exception as error:
+        typer.echo(f"Errore ARGO: {error}", err=True)
+        raise typer.Exit(code=1) from None
+
+
+@app.command()
+def ask(
+    question: Annotated[str, typer.Argument(help="Domanda da inviare ad ARGO.")],
+    model: Annotated[str, typer.Option("--model", "-m")] = settings.ollama_model,
+    host: Annotated[str, typer.Option("--host")] = settings.ollama_host,
+    database: Annotated[Path, typer.Option("--database", "-d")] = settings.database_path,
+) -> None:
+    """Ask one question and print the answer."""
+
+    application = _open_application(database, model, host)
+    try:
+        conversation = application.conversations.create_conversation(title="Domanda singola")
+        typer.echo(_send(application, conversation, question))
+    finally:
+        application.close()
 
 
 @app.command()
 def chat(
-    database: Annotated[
-        Path,
-        typer.Option(
-            "--database",
-            "-d",
-            help="Percorso del database SQLite.",
-        ),
-    ] = DEFAULT_DATABASE_PATH,
-    conversation_id: Annotated[
-        int | None,
-        typer.Option(
-            "--conversation",
-            "-c",
-            help="Id della conversazione da riprendere.",
-        ),
-    ] = None,
+    model: Annotated[str, typer.Option("--model", "-m")] = settings.ollama_model,
+    host: Annotated[str, typer.Option("--host")] = settings.ollama_host,
+    database: Annotated[Path, typer.Option("--database", "-d")] = settings.database_path,
+    conversation_id: Annotated[int | None, typer.Option("--conversation", "-c")] = None,
 ) -> None:
-    """Start an interactive ARGO chat session."""
+    """Start an interactive, persistent ARGO chat session."""
 
-    service, repository, connection = _create_chat_service(database)
-
+    application = _open_application(database, model, host)
     try:
-        if conversation_id is None:
-            conversation = repository.create_conversation()
-        else:
-            try:
-                conversation = repository.get_conversation(conversation_id)
-            except ConversationNotFoundError:
-                typer.echo(
-                    f"Conversazione {conversation_id} non trovata.",
-                    err=True,
-                )
-                raise typer.Exit(code=1) from None
-
-            if conversation.archived:
-                typer.echo(
-                    "La conversazione richiesta è archiviata.",
-                    err=True,
-                )
-                raise typer.Exit(code=1)
-
-        typer.echo(f"ARGO avviato — conversazione {conversation.id}: {conversation.title}")
+        conversation = _resolve_conversation(application.conversations, conversation_id)
+        typer.echo(f"ARGO — sessione {conversation.id} — modello {application.provider.model}")
         typer.echo("Scrivi /help per i comandi.")
 
-        _print_history(
-            repository,
-            conversation.id,
-        )
+        for message in application.conversations.messages(conversation.id):
+            speaker = "Tu" if message.role.value == "user" else "ARGO"
+            typer.echo(f"{speaker}: {message.content}")
 
         while True:
             try:
-                content = typer.prompt("Tu")
+                content = typer.prompt("Tu").strip()
             except (EOFError, KeyboardInterrupt):
-                typer.echo()
+                typer.echo("\nSessione terminata.")
                 break
 
-            normalized_content = content.strip()
-
-            if not normalized_content:
+            if not content:
                 continue
-
-            if normalized_content.startswith("/"):
-                conversation, should_exit = _handle_command(
-                    normalized_content,
-                    repository=repository,
-                    current_conversation=conversation,
-                )
-
-                if should_exit:
+            if content.startswith("/") or content.lower() in {"exit", "quit"}:
+                if _handle_command(
+                    content,
+                    application=application,
+                    conversation=conversation,
+                ):
                     break
-
                 continue
-
-            if normalized_content.lower() in {
-                "exit",
-                "quit",
-            }:
-                break
 
             try:
-                response = service.send_message(
-                    conversation_id=conversation.id,
-                    user_message=normalized_content,
-                )
-            except Exception as error:
-                typer.echo(
-                    f"Errore: {error}",
-                    err=True,
-                )
+                answer = _send(application, conversation, content)
+            except typer.Exit:
                 continue
-
-            conversation = repository.get_conversation(conversation.id)
-
-            typer.echo(f"ARGO: {response.content}")
+            typer.echo(f"ARGO: {answer}")
     finally:
-        connection.close()
+        application.close()
 
 
 if __name__ == "__main__":

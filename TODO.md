@@ -13,43 +13,43 @@
 
 ### CLI
 
-- [ ] Creare il comando principale `argo`.
-- [ ] Creare `argo chat`.
-- [ ] Creare `argo ask`.
-- [ ] Implementare il REPL interattivo.
-- [ ] Aggiungere `/help`.
-- [ ] Aggiungere `/exit`.
-- [ ] Aggiungere `/clear`.
-- [ ] Aggiungere `/status`.
-- [ ] Gestire `Ctrl+C` e EOF senza stack trace.
+- [x] Creare il comando principale `argo`.
+- [x] Creare `argo chat`.
+- [x] Creare `argo ask`.
+- [x] Implementare il REPL interattivo.
+- [x] Aggiungere `/help`.
+- [x] Aggiungere `/exit`.
+- [x] Aggiungere `/clear`.
+- [x] Aggiungere `/status`.
+- [x] Gestire `Ctrl+C` e EOF senza stack trace.
 - [ ] Salvare la configurazione locale.
 
 ### Ollama
 
-- [ ] Creare un adapter Ollama unico.
-- [ ] Verificare disponibilità del server.
-- [ ] Verificare disponibilità del modello.
+- [x] Creare un adapter Ollama unico.
+- [x] Verificare disponibilità del server.
+- [x] Verificare disponibilità del modello.
 - [ ] Aggiungere timeout.
-- [ ] Mostrare errori user-friendly.
-- [ ] Supportare scelta del modello.
+- [x] Mostrare errori user-friendly.
+- [x] Supportare scelta del modello.
 - [ ] Supportare streaming quando non rallenta l'MVP.
 
 ### Application Bootstrap
 
-- [ ] Creare una composition root.
-- [ ] Collegare database.
-- [ ] Collegare KnowledgeService.
+- [x] Creare una composition root.
+- [x] Collegare database.
+- [x] Collegare KnowledgeService.
 - [ ] Collegare CognitiveMemoryService.
 - [ ] Collegare CognitiveKernel.
-- [ ] Collegare LLM adapter.
-- [ ] Evitare istanziazioni duplicate dei servizi.
+- [x] Collegare LLM adapter.
+- [x] Evitare istanziazioni duplicate dei servizi.
 
 ### Conversazione
 
-- [ ] Gestire cronologia multi-turn.
-- [ ] Definire il prompt di sistema iniziale.
-- [ ] Limitare la dimensione del contesto.
-- [ ] Aggiungere identificatore di sessione.
+- [x] Gestire cronologia multi-turn.
+- [x] Definire il prompt di sistema iniziale.
+- [x] Limitare la dimensione del contesto.
+- [x] Aggiungere identificatore di sessione.
 - [ ] Consolidare la memoria a fine sessione.
 
 ### Qualità
@@ -57,7 +57,7 @@
 - [ ] Test end-to-end della CLI.
 - [ ] Test per Ollama non disponibile.
 - [ ] Test per modello mancante.
-- [ ] Test per uscita pulita.
+- [x] Test per uscita pulita.
 - [ ] Mantenere Ruff verde.
 - [ ] Mantenere MyPy verde.
 - [ ] Mantenere Pytest verde.

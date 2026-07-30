@@ -2,7 +2,7 @@
 
 Ultimo aggiornamento documentale: **30 luglio 2026**
 
-Versione corrente: **v0.9.0**
+Versione corrente: **v0.10.0**
 
 ## 1. Stato generale
 
@@ -12,7 +12,7 @@ Le fondamenta architetturali principali sono presenti. La priorità non è aggiu
 
 ### Obiettivo immediato
 
-Rendere disponibile un primo ARGO utilizzabile da terminale, con:
+Consolidare la Knowledge CLI v0.10.1 dopo la consegna della prima CLI interattiva, che ora include:
 
 - chat interattiva;
 - accesso al modello locale tramite Ollama;
@@ -188,17 +188,18 @@ Da completare:
 
 ### CLI
 
-Stato: **non ancora sufficiente per l'uso quotidiano**
+Stato: **Interactive CLI MVP disponibile**
 
-Priorità immediata:
+Presente:
 
 - comando `argo`;
-- modalità chat;
-- prompt interattivo;
-- cronologia;
-- comandi slash;
-- messaggi di errore comprensibili;
-- configurazione del modello Ollama.
+- `argo chat`;
+- `argo ask`;
+- cronologia persistente multi-turn;
+- comandi `/help`, `/status`, `/clear`, `/exit`;
+- selezione di modello e host Ollama;
+- gestione pulita di EOF, Ctrl+C ed errori applicativi;
+- composition root unica in `argo.application`.
 
 ## 4. Qualità del repository
 

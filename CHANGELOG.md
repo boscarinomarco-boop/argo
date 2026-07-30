@@ -10,11 +10,28 @@ Il progetto usa versionamento semantico per le milestone stabili.
 
 ### Planned
 
-- Interactive CLI;
-- Ollama chat adapter;
-- application bootstrap;
-- memory and knowledge integration;
-- conversational history.
+- Knowledge CLI v0.10.1.
+
+---
+
+## [0.10.0] — Interactive CLI MVP
+
+### Added
+
+- composition root unica in `argo.application`;
+- comando `argo chat`;
+- comando `argo ask`;
+- sessioni persistenti multi-turn;
+- comandi `/help`, `/status`, `/clear` e `/exit`;
+- scelta di modello, host Ollama e database da CLI;
+- verifica disponibilità di Ollama e del modello selezionato;
+- gestione user-friendly degli errori e dell'uscita da terminale.
+
+### Changed
+
+- versione del package aggiornata a `0.10.0`;
+- compatibilità Python limitata a `>=3.13,<3.15` per una risoluzione ripetibile.
+
 
 ---
 

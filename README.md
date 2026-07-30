@@ -4,7 +4,7 @@ ARGO è un assistente AI personale locale progettato per integrare conversazione
 
 ## Stato del progetto
 
-Versione corrente: **v0.9.0**
+Versione corrente: **v0.10.0**
 
 Fase corrente: **MVP Development**
 
@@ -59,3 +59,24 @@ v0.9.0
 ```
 
 Il nome del branch può variare. I tag Git e `docs/PROJECT_STATE.md` sono le fonti principali per ricostruire lo stato del progetto.
+
+## Avvio rapido
+
+```bash
+uv sync
+ollama serve
+ollama pull llama3.2:3b
+uv run argo chat
+```
+
+Domanda singola:
+
+```bash
+uv run argo ask "Ciao ARGO"
+```
+
+Modello alternativo:
+
+```bash
+uv run argo chat --model qwen3:8b
+```
