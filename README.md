@@ -1,1 +1,61 @@
-# argo
+# ARGO
+
+ARGO è un assistente AI personale locale progettato per integrare conversazione, memoria, conoscenza, pianificazione e strumenti in un unico sistema controllato dall'utente.
+
+## Stato del progetto
+
+Versione corrente: **v0.9.0**
+
+Fase corrente: **MVP Development**
+
+Priorità: rendere ARGO realmente utilizzabile da terminale attraverso una CLI interattiva, collegando i componenti già presenti nel repository.
+
+Consulta:
+
+- `docs/PROJECT_STATE.md` per lo stato tecnico corrente;
+- `docs/ROADMAP.md` per le prossime release;
+- `docs/ARCHITECTURE.md` per la mappa dei componenti;
+- `TODO.md` per le attività operative;
+- `CHANGELOG.md` per la cronologia delle release;
+- `docs/VISION.md` per la visione del prodotto;
+- `docs/NEW_CHAT_HANDOFF.md` per riprendere il lavoro in una nuova conversazione.
+
+## Requisiti principali
+
+- Python
+- `uv`
+- Ollama
+- SQLite
+- Git
+
+## Verifica del repository
+
+```bash
+uv run ruff format .
+uv run ruff check .
+uv run mypy src
+uv run pytest -q
+```
+
+## Stato atteso
+
+```text
+ruff: all checks passed
+mypy: success
+pytest: pass
+working tree: clean
+```
+
+## Branch e release
+
+Le milestone completate sono marcate tramite tag Git:
+
+```text
+v0.5-stable
+v0.6.1
+v0.7.0
+v0.8.0
+v0.9.0
+```
+
+Il nome del branch può variare. I tag Git e `docs/PROJECT_STATE.md` sono le fonti principali per ricostruire lo stato del progetto.
