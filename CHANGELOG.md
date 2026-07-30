@@ -10,7 +10,32 @@ Il progetto usa versionamento semantico per le milestone stabili.
 
 ### Planned
 
-- Knowledge CLI v0.10.1.
+- Memory CLI v0.10.2.
+
+---
+
+## [0.10.1] — Knowledge CLI
+
+### Added
+
+- comando `argo ingest FILE`;
+- comando `argo ingest DIRECTORY` con scansione ricorsiva opzionale;
+- report batch con importati, duplicati, errori e file ignorati;
+- prosecuzione del batch quando un documento non può essere analizzato;
+- comando `argo search QUERY` con origine, pagina e score;
+- comando `argo summarize FILE` tramite il modello Ollama configurato;
+- accesso al `KnowledgeService` dalla composition root;
+- test per ingestione ricorsiva, non ricorsiva e resilienza agli errori.
+
+### Fixed
+
+- controllo stato Ollama compatibile con Ruff e con i fake client dei test;
+- test del KnowledgeService resi indipendenti da un server Ollama attivo.
+
+### Changed
+
+- versione del package aggiornata a `0.10.1`;
+- suite aggiornata a 182 test.
 
 ---
 

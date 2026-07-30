@@ -8,7 +8,9 @@ from argo.knowledge.documents import ParsedDocument
 from argo.knowledge.embedder import Embedder, OllamaEmbedder
 from argo.knowledge.ingestion import (
     IngestionTimer,
+    KnowledgeBatchResult,
     KnowledgeChunkDraft,
+    KnowledgeImportFailure,
     KnowledgeImportResult,
 )
 from argo.knowledge.models import KnowledgeChunk, KnowledgeItem, KnowledgeSourceType
@@ -68,6 +70,60 @@ class KnowledgeService:
             content_hash=content_hash,
             duplicate=False,
             elapsed_seconds=timer.elapsed(),
+        )
+
+    def import_path(
+        self,
+        path: Path,
+        *,
+        recursive: bool = True,
+    ) -> KnowledgeBatchResult:
+        """Import one file or all supported files in a directory."""
+
+        timer = IngestionTimer()
+        resolved_path = path.expanduser().resolve()
+        if not resolved_path.exists():
+            raise FileNotFoundError(f"Path not found: {resolved_path}")
+
+        if resolved_path.is_file():
+            candidates = [resolved_path]
+            skipped_files = 0
+        elif resolved_path.is_dir():
+            iterator = resolved_path.rglob("*") if recursive else resolved_path.glob("*")
+            files = sorted(candidate for candidate in iterator if candidate.is_file())
+            supported = self.supported_suffixes()
+            candidates = [candidate for candidate in files if candidate.suffix.lower() in supported]
+            skipped_files = len(files) - len(candidates)
+        else:
+            raise ValueError(f"Path is neither a file nor a directory: {resolved_path}")
+
+        imported: list[KnowledgeImportResult] = []
+        failures: list[KnowledgeImportFailure] = []
+        for candidate in candidates:
+            try:
+                imported.append(self.import_file(candidate))
+            except Exception as error:
+                failures.append(KnowledgeImportFailure(path=candidate, error=str(error)))
+
+        return KnowledgeBatchResult(
+            imported=tuple(imported),
+            failures=tuple(failures),
+            skipped_files=skipped_files,
+            elapsed_seconds=timer.elapsed(),
+        )
+
+    def parse_file(self, path: Path) -> ParsedDocument:
+        """Parse a supported document without persisting it."""
+
+        return self.parser_registry.parse(path.expanduser().resolve())
+
+    def supported_suffixes(self) -> frozenset[str]:
+        """Return every file suffix supported by the parser registry."""
+
+        return frozenset(
+            suffix
+            for parser in self.parser_registry.parsers
+            for suffix in parser.supported_suffixes
         )
 
     def search(
@@ -185,4 +241,4 @@ class KnowledgeService:
         return hashlib.sha256(normalized.encode("utf-8")).hexdigest()
 
 
-__all__ = ["KnowledgeImportResult", "KnowledgeService"]
+__all__ = ["KnowledgeBatchResult", "KnowledgeImportResult", "KnowledgeService"]

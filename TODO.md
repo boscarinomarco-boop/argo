@@ -60,7 +60,7 @@
 - [x] Test per uscita pulita.
 - [ ] Mantenere Ruff verde.
 - [ ] Mantenere MyPy verde.
-- [ ] Mantenere Pytest verde.
+- [x] Mantenere Pytest verde.
 
 ---
 
@@ -68,15 +68,15 @@
 
 ### Knowledge
 
-- [ ] `argo ingest FILE`.
-- [ ] `argo ingest DIRECTORY`.
-- [ ] Ingestione ricorsiva.
-- [ ] Filtri per estensione.
-- [ ] Report leggibile.
-- [ ] `argo search QUERY`.
-- [ ] `argo summarize FILE`.
-- [ ] Visualizzare fonte, pagina e score.
-- [ ] Gestire documenti duplicati.
+- [x] `argo ingest FILE`.
+- [x] `argo ingest DIRECTORY`.
+- [x] Ingestione ricorsiva.
+- [x] Filtri per estensione.
+- [x] Report leggibile.
+- [x] `argo search QUERY`.
+- [x] `argo summarize FILE`.
+- [x] Visualizzare fonte, pagina e score.
+- [x] Gestire documenti duplicati.
 
 ### Memory
 

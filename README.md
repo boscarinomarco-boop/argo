@@ -80,3 +80,43 @@ Modello alternativo:
 ```bash
 uv run argo chat --model qwen3:8b
 ```
+
+
+## Knowledge CLI
+
+Indicizza un singolo documento:
+
+```bash
+uv run argo ingest ./documento.pdf
+```
+
+Indicizza ricorsivamente una cartella contenente PDF, TXT e Markdown:
+
+```bash
+uv run argo ingest ./documenti
+```
+
+Limita l'importazione ai file presenti nella cartella principale:
+
+```bash
+uv run argo ingest ./documenti --no-recursive
+```
+
+Cerca nella conoscenza locale:
+
+```bash
+uv run argo search "decisioni architetturali del kernel"
+```
+
+Riassumi un documento senza indicizzarlo:
+
+```bash
+uv run argo summarize ./documento.pdf
+```
+
+L'ingestione e la ricerca richiedono il modello di embedding Ollama configurato,
+per impostazione predefinita `nomic-embed-text`:
+
+```bash
+ollama pull nomic-embed-text
+```

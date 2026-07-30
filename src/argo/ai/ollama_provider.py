@@ -15,7 +15,7 @@ from argo.ai.provider import AIProviderError
 
 
 class OllamaClient(Protocol):
-    """Chat operations required from the Ollama Python client."""
+    """Operations required from the Ollama Python client."""
 
     def chat(
         self,
@@ -31,10 +31,10 @@ class OllamaClient(Protocol):
 
 
 class OllamaStatusClient(Protocol):
-    """Status operations required from the Ollama Python client."""
+    """Status operation exposed by the concrete Ollama client."""
 
     def list(self) -> object:
-        """List models available on the Ollama server."""
+        """Return the locally installed Ollama models."""
 
         ...
 

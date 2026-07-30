@@ -24,6 +24,7 @@ class Application:
     chat: ChatService
     conversations: ConversationRepository
     provider: OllamaProvider
+    knowledge: KnowledgeService
     connection: sqlite3.Connection
     database_path: Path
 
@@ -72,6 +73,7 @@ def create_application(
         chat=chat,
         conversations=conversations,
         provider=provider,
+        knowledge=knowledge_service,
         connection=connection,
         database_path=resolved_database_path,
     )

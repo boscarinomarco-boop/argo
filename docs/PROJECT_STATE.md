@@ -2,7 +2,7 @@
 
 Ultimo aggiornamento documentale: **30 luglio 2026**
 
-Versione corrente: **v0.10.0**
+Versione corrente: **v0.10.1**
 
 ## 1. Stato generale
 
@@ -12,7 +12,7 @@ Le fondamenta architetturali principali sono presenti. La priorità non è aggiu
 
 ### Obiettivo immediato
 
-Consolidare la Knowledge CLI v0.10.1 dopo la consegna della prima CLI interattiva, che ora include:
+Avviare la Memory CLI v0.10.2 dopo la consegna della Knowledge CLI, che ora include:
 
 - chat interattiva;
 - accesso al modello locale tramite Ollama;
@@ -115,13 +115,13 @@ Presente:
 - parser documentali;
 - ingestione affidabile.
 
-Da completare:
+Disponibile:
 
-- comandi CLI unificati;
+- comandi CLI unificati `ingest`, `search` e `summarize`;
 - ingestione ricorsiva di cartelle;
-- reporting user-friendly;
-- ricerca accessibile dall'interfaccia principale;
-- riepilogo diretto dei documenti.
+- report batch user-friendly;
+- ricerca con origine, pagina e score;
+- gestione dei duplicati e degli errori per singolo file.
 
 ### Memory
 

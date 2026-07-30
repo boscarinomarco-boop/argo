@@ -5,6 +5,7 @@ from typing import Annotated
 
 import typer
 
+from argo.ai.models import ChatMessage, ChatRequest, ChatRole
 from argo.ai.provider import AIProviderError
 from argo.application import Application, create_application
 from argo.config import settings
@@ -116,6 +117,53 @@ def _send(application: Application, conversation: Conversation, content: str) ->
         raise typer.Exit(code=1) from None
 
 
+def _print_ingestion_report(report: object) -> None:
+    from argo.knowledge.ingestion import KnowledgeBatchResult
+
+    if not isinstance(report, KnowledgeBatchResult):
+        raise TypeError("Invalid ingestion report.")
+
+    for result in report.imported:
+        status = "duplicato" if result.duplicate else "importato"
+        typer.echo(
+            f"[{status}] {result.source_uri} — "
+            f"{result.chunk_count} chunk, {result.character_count} caratteri"
+        )
+
+    for failure in report.failures:
+        typer.echo(f"[errore] {failure.path}: {failure.error}", err=True)
+
+    typer.echo(
+        "Riepilogo: "
+        f"{report.imported_count} importati, "
+        f"{report.duplicate_count} duplicati, "
+        f"{len(report.failures)} errori, "
+        f"{report.skipped_files} ignorati "
+        f"in {report.elapsed_seconds:.2f}s."
+    )
+
+
+def _summarize_document(application: Application, path: Path) -> str:
+    document = application.knowledge.parse_file(path)
+    request = ChatRequest(
+        messages=(
+            ChatMessage(
+                role=ChatRole.SYSTEM,
+                content=(
+                    "Riassumi il documento in italiano in modo fedele e strutturato. "
+                    "Evidenzia tesi, informazioni principali e conclusioni. "
+                    "Non aggiungere fatti non presenti nel testo."
+                ),
+            ),
+            ChatMessage(
+                role=ChatRole.USER,
+                content=f"Titolo: {document.title}\n\n{document.content}",
+            ),
+        )
+    )
+    return application.provider.chat(request).message.content
+
+
 @app.command()
 def ask(
     question: Annotated[str, typer.Argument(help="Domanda da inviare ad ARGO.")],
@@ -129,6 +177,95 @@ def ask(
     try:
         conversation = application.conversations.create_conversation(title="Domanda singola")
         typer.echo(_send(application, conversation, question))
+    finally:
+        application.close()
+
+
+@app.command()
+def ingest(
+    path: Annotated[Path, typer.Argument(help="File o cartella da indicizzare.")],
+    recursive: Annotated[
+        bool,
+        typer.Option("--recursive/--no-recursive", help="Scansiona le sottocartelle."),
+    ] = True,
+    model: Annotated[str, typer.Option("--model", "-m")] = settings.ollama_model,
+    host: Annotated[str, typer.Option("--host")] = settings.ollama_host,
+    database: Annotated[Path, typer.Option("--database", "-d")] = settings.database_path,
+) -> None:
+    """Index a document or a directory in the local knowledge base."""
+
+    application = _open_application(database, model, host)
+    try:
+        report = application.knowledge.import_path(path, recursive=recursive)
+        _print_ingestion_report(report)
+        if report.failures:
+            raise typer.Exit(code=1)
+    except (FileNotFoundError, ValueError) as error:
+        typer.echo(f"Errore ingestione: {error}", err=True)
+        raise typer.Exit(code=1) from None
+    finally:
+        application.close()
+
+
+@app.command("search")
+def search_knowledge(
+    query: Annotated[str, typer.Argument(help="Testo da cercare nella conoscenza.")],
+    limit: Annotated[int, typer.Option("--limit", "-n", min=1)] = 10,
+    minimum_score: Annotated[
+        float,
+        typer.Option("--min-score", min=-1.0, max=1.0),
+    ] = 0.45,
+    model: Annotated[str, typer.Option("--model", "-m")] = settings.ollama_model,
+    host: Annotated[str, typer.Option("--host")] = settings.ollama_host,
+    database: Annotated[Path, typer.Option("--database", "-d")] = settings.database_path,
+) -> None:
+    """Search semantically in the local knowledge base."""
+
+    application = _open_application(database, model, host)
+    try:
+        results = application.knowledge.search_ranked(
+            query,
+            limit=limit,
+            minimum_score=minimum_score,
+        )
+        if not results:
+            typer.echo("Nessun risultato sufficientemente rilevante.")
+            return
+
+        for index, result in enumerate(results, start=1):
+            chunk = result.chunk
+            item = application.knowledge.repository.get_item(chunk.knowledge_item_id)
+            page = f", pagina {chunk.page_number}" if chunk.page_number else ""
+            typer.echo(
+                f"\n{index}. {item.title}{page} — score {result.score:.3f}\n"
+                f"Origine: {item.source_uri or '-'}\n"
+                f"{chunk.content}"
+            )
+    except (ValueError, RuntimeError) as error:
+        typer.echo(f"Errore ricerca: {error}", err=True)
+        raise typer.Exit(code=1) from None
+    finally:
+        application.close()
+
+
+@app.command()
+def summarize(
+    path: Annotated[Path, typer.Argument(help="Documento da riassumere.")],
+    model: Annotated[str, typer.Option("--model", "-m")] = settings.ollama_model,
+    host: Annotated[str, typer.Option("--host")] = settings.ollama_host,
+    database: Annotated[Path, typer.Option("--database", "-d")] = settings.database_path,
+) -> None:
+    """Summarize a supported local document with Ollama."""
+
+    application = _open_application(database, model, host)
+    try:
+        typer.echo(_summarize_document(application, path))
+    except AIProviderError as error:
+        typer.echo(f"Errore Ollama: {error}", err=True)
+        raise typer.Exit(code=2) from None
+    except (FileNotFoundError, ValueError) as error:
+        typer.echo(f"Errore documento: {error}", err=True)
+        raise typer.Exit(code=1) from None
     finally:
         application.close()
 

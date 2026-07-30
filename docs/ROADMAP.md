@@ -36,7 +36,7 @@ Obiettivo: rendere ARGO utilizzabile da terminale.
 
 ---
 
-## v0.10.1 — Knowledge CLI
+## v0.10.1 — Knowledge CLI ✅
 
 Obiettivo: rendere utilizzabile la conoscenza locale.
 

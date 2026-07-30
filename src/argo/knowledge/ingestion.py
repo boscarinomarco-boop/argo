@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from pathlib import Path
 from time import perf_counter
 
 
@@ -38,6 +39,28 @@ class KnowledgeImportResult:
     elapsed_seconds: float
 
 
+@dataclass(slots=True, frozen=True)
+class KnowledgeImportFailure:
+    path: Path
+    error: str
+
+
+@dataclass(slots=True, frozen=True)
+class KnowledgeBatchResult:
+    imported: tuple[KnowledgeImportResult, ...]
+    failures: tuple[KnowledgeImportFailure, ...]
+    skipped_files: int
+    elapsed_seconds: float
+
+    @property
+    def imported_count(self) -> int:
+        return sum(not result.duplicate for result in self.imported)
+
+    @property
+    def duplicate_count(self) -> int:
+        return sum(result.duplicate for result in self.imported)
+
+
 class IngestionTimer:
     def __init__(self) -> None:
         self._started_at = perf_counter()
@@ -48,6 +71,8 @@ class IngestionTimer:
 
 __all__ = [
     "IngestionTimer",
+    "KnowledgeBatchResult",
     "KnowledgeChunkDraft",
+    "KnowledgeImportFailure",
     "KnowledgeImportResult",
 ]
