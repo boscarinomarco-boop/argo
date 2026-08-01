@@ -2,8 +2,12 @@ from __future__ import annotations
 
 import sqlite3
 from dataclasses import dataclass
+from datetime import date
 from pathlib import Path
 
+from argo.agent.repository import AgentRunRepository
+from argo.agent.service import AgentService
+from argo.agent.tools import AgentTool, AgentToolRegistry
 from argo.ai.ollama_provider import OllamaProvider
 from argo.chat.service import ChatService
 from argo.config import settings
@@ -31,6 +35,7 @@ class Application:
     memory: MemoryService
     memory_retriever: MemoryRetriever
     productivity: ProductivityService
+    agent: AgentService
     connection: sqlite3.Connection
     database_path: Path
 
@@ -66,16 +71,56 @@ def create_application(
     provider = OllamaProvider(
         model=model or settings.ollama_model,
         host=host or settings.ollama_host,
+        keep_alive=settings.ollama_keep_alive,
     )
     memory_retriever = MemoryRetriever()
     productivity = ProductivityService(ProductivityRepository(database))
+    agent_tools = AgentToolRegistry()
+    agent_tools.register(
+        AgentTool(
+            name="productivity.today",
+            description="Return the daily overview for an ISO date in argument day.",
+            handler=lambda arguments: productivity.render_day(
+                date.fromisoformat(str(arguments.get("day")))
+            ),
+        )
+    )
+    agent_tools.register(
+        AgentTool(
+            name="productivity.open_tasks",
+            description="List open local tasks. No arguments are required.",
+            handler=lambda _arguments: [
+                {
+                    "id": task.id,
+                    "title": task.title,
+                    "priority": task.priority.value,
+                    "due_date": task.due_date.isoformat() if task.due_date else None,
+                }
+                for task in productivity.repository.list_tasks()
+            ],
+        )
+    )
+    agent = AgentService(
+        provider=provider,
+        repository=AgentRunRepository(connection),
+        tools=agent_tools,
+    )
     chat = ChatService(
         repository=conversations,
-        prompt_builder=PromptBuilder(),
+        prompt_builder=PromptBuilder(
+            max_memories=settings.prompt_max_memories,
+            max_documents=settings.prompt_max_documents,
+            max_history_messages=settings.prompt_max_history_messages,
+        ),
         ai_provider=provider,
         memory_service=memory_service,
         memory_retriever=memory_retriever,
         knowledge_service=knowledge_service,
+        knowledge_limit=settings.prompt_max_documents,
+        knowledge_minimum_score=settings.prompt_knowledge_minimum_score,
+        knowledge_score_window=settings.prompt_knowledge_score_window,
+        knowledge_max_characters=settings.prompt_knowledge_max_characters,
+        knowledge_skip_conversational=settings.prompt_knowledge_skip_conversational,
     )
 
     return Application(
@@ -86,6 +131,7 @@ def create_application(
         memory=memory_service,
         memory_retriever=memory_retriever,
         productivity=productivity,
+        agent=agent,
         connection=connection,
         database_path=resolved_database_path,
     )

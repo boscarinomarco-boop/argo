@@ -146,3 +146,28 @@ def test_send_message_injects_ranked_knowledge_into_prompt() -> None:
     assert response.metadata["retrieved_memories"] == 0
     assert response.metadata["model"] == "test-model"
     assert response.metadata["prompt_tokens"] == 42
+
+
+def test_conversational_message_skips_knowledge_retrieval() -> None:
+    connection = sqlite3.connect(":memory:")
+    repository = ConversationRepository(connection)
+    conversation = repository.create_conversation("Conversazione")
+    provider = CapturingAIProvider()
+    knowledge_service = StubKnowledgeService([])
+    service = ChatService(
+        repository=repository,
+        prompt_builder=PromptBuilder(),
+        ai_provider=provider,
+        memory_service=cast(MemoryService, StubMemoryService()),
+        knowledge_service=cast(KnowledgeService, knowledge_service),
+        knowledge_skip_conversational=True,
+    )
+
+    response = service.send_message(
+        conversation_id=conversation.id,
+        user_message="Ciao",
+    )
+
+    assert knowledge_service.last_query is None
+    assert response.metadata["retrieved_knowledge"] == 0
+    assert response.metadata["knowledge_policy"] == "conversational"

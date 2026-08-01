@@ -45,6 +45,7 @@ class FakeOllamaClient:
         messages: list[dict[str, str]],
         stream: bool,
         options: dict[str, object] | None = None,
+        keep_alive: str | int | None = None,
     ) -> object:
         self.calls.append(
             {
@@ -52,6 +53,7 @@ class FakeOllamaClient:
                 "messages": messages,
                 "stream": stream,
                 "options": options,
+                "keep_alive": keep_alive,
             }
         )
 
@@ -62,6 +64,26 @@ class FakeOllamaClient:
             raise RuntimeError("Fake response has not been configured.")
 
         return self.response
+
+    def generate(
+        self,
+        *,
+        model: str,
+        prompt: str,
+        stream: bool,
+        keep_alive: str | int | None = None,
+    ) -> object:
+        self.calls.append(
+            {
+                "generate_model": model,
+                "prompt": prompt,
+                "stream": stream,
+                "keep_alive": keep_alive,
+            }
+        )
+        if self.error is not None:
+            raise self.error
+        return self.response or {"total_duration": 1_000_000}
 
 
 def create_request(
@@ -137,6 +159,7 @@ def test_chat_sends_provider_neutral_messages_to_ollama() -> None:
             "options": {
                 "temperature": 0.3,
             },
+            "keep_alive": "30m",
         }
     ]
 

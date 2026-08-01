@@ -33,7 +33,10 @@ class ProductivityRepository:
                 """,
                 (normalized, _date_text(due_date), priority.value),
             )
-            return self._get_task(connection, int(cursor.lastrowid))
+            task_id = cursor.lastrowid
+            if task_id is None:
+                raise RuntimeError("SQLite did not return a task ID")
+            return self._get_task(connection, task_id)
 
     def list_tasks(
         self,
@@ -91,7 +94,10 @@ class ProductivityRepository:
                 "INSERT INTO notes (title, content) VALUES (?, ?)",
                 (normalized_title, normalized_content),
             )
-            return self._get_note(connection, int(cursor.lastrowid))
+            note_id = cursor.lastrowid
+            if note_id is None:
+                raise RuntimeError("SQLite did not return a note ID")
+            return self._get_note(connection, note_id)
 
     def list_notes(self) -> list[Note]:
         with self.database.connection() as connection:
@@ -138,7 +144,10 @@ class ProductivityRepository:
                     normalized_details,
                 ),
             )
-            return self._get_agenda_item(connection, int(cursor.lastrowid))
+            item_id = cursor.lastrowid
+            if item_id is None:
+                raise RuntimeError("SQLite did not return an agenda item ID")
+            return self._get_agenda_item(connection, item_id)
 
     def list_agenda(self, event_date: date) -> list[AgendaItem]:
         with self.database.connection() as connection:

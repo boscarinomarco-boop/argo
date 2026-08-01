@@ -157,3 +157,34 @@ uv run argo export all archivio.pdf
 
 I reminder locali non sono inclusi nella v0.11: richiedono uno scheduler affidabile e
 multipiattaforma, previsto in una release successiva.
+
+
+## Voice Core (v0.14.2)
+
+Prerequisiti macOS:
+
+```bash
+brew install ffmpeg whisper-cpp
+mkdir -p ~/.local/share/argo/models
+# Copia ggml-tiny.bin (preferito) o ggml-base.bin nella cartella sopra.
+```
+
+Avvio:
+
+```bash
+uv run argo voice --daemon --hands-free
+```
+
+Configurazione persistente consigliata in `.env`:
+
+```env
+ARGO_VOICE_INPUT_DEVICE=:1
+ARGO_VOICE_SILENCE_DURATION=0.6
+ARGO_VOICE_MAX_UTTERANCE=30
+```
+
+Test senza microfono/STT:
+
+```bash
+uv run argo voice --text "Cosa devo fare oggi?" --once
+```

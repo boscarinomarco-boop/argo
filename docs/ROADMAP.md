@@ -100,7 +100,7 @@ Obiettivo: usare ARGO per il lavoro quotidiano.
 
 ---
 
-## v0.12 — Agent Execution Loop
+## v0.12 — Agent Execution Loop ✅
 
 Obiettivo: far eseguire ad ARGO attività multi-step.
 

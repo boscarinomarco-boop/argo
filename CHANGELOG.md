@@ -1,5 +1,69 @@
 # Changelog
 
+## 0.22.0
+
+- Added optional always-on voice mode gated by a configurable wake word.
+- Added text-based WakeWordGate using the existing VAD + Whisper pipeline.
+- Commands can be spoken in the same utterance as the wake word (for example, “ARGO, che ore sono?”).
+- Saying only the wake word optionally produces a short acknowledgement and opens a second hands-free capture.
+- Always-on mode automatically uses VAD/hands-free recording.
+- Existing hands-free, keyboard interrupt and voice barge-in modes remain available.
+
+## 0.21.1
+
+- Fix Ruff B023 in voice barge-in by moving queue binding into a dedicated controller.
+- Preserve automatic voice interruption behavior without loop closures.
+
+## 0.21.0
+
+- Experimental automatic voice barge-in while ARGO is speaking.
+- Configurable microphone threshold, minimum speech duration, and grace period.
+- Voice barge-in starts only when TTS actually starts and requires an observed silence boundary before arming.
+- Keyboard interruption remains available as a safe fallback.
+- Includes the Ruff B023 closure fix from the validated v0.20 working tree.
+
+## 0.18.0
+
+- Warm up the configured Ollama model when the daemon starts.
+- Keep the model resident through configurable Ollama `keep_alive`.
+- Report native Ollama load, prompt-evaluation and generation durations.
+- Report prompt preparation time, message count, character count, memories and knowledge hits.
+- Add editable prompt-size limits to `settings.toml`.
+- Reduce default prompt history/memory/document limits to improve voice latency.
+
+## 0.17.0
+
+- Stream Ollama responses through the local daemon and CLI.
+- Split streamed text into sentence-sized speech segments.
+- Speak segments on a background queue while the LLM continues generating.
+- Add time-to-first-token, first-sentence and first-audio latency metrics.
+- Keep streamed responses persisted as one complete assistant message.
+- Use concise voice-mode instructions to reduce unnecessarily long spoken replies.
+
+## 0.14.2
+
+- Prefer the faster local Whisper tiny model when available.
+- Add persistent voice device and VAD defaults through ARGO environment settings.
+- Report recording, transcription, model-response and speech timings.
+- Reduce the default trailing-silence delay from 1.2s to 0.6s.
+
+## 0.14.1
+
+- Add hands-free voice recording with ffmpeg silence detection.
+- Keep the daemon single-threaded for SQLite safety.
+- Add configurable silence and utterance limits.
+
+# Changelog
+
+## v0.12.0 — Agent Execution Loop
+
+- Added `argo goal plan`, `argo goal run` and `argo goal history`.
+- Added model-guided JSON planning with bounded step count.
+- Added typed agent tools and registry.
+- Added SQLite execution history and failure tracking.
+- Added approval enforcement for sensitive steps.
+- Registered initial read-only productivity tools.
+
 Tutte le modifiche significative di ARGO vengono documentate in questo file.
 
 Il progetto usa versionamento semantico per le milestone stabili.
@@ -204,3 +268,28 @@ v0.7.0
 v0.8.0
 v0.9.0
 ```
+
+## [0.14.0] - 2026-07-30
+
+### Added
+- Local-only ARGO daemon with health, chat and controlled shutdown endpoints.
+- `argo daemon start`, `status`, `stop` and foreground `run` commands.
+- Optional `argo voice --daemon` mode sharing the resident application runtime.
+- Daemon tests and detached-process logging under `~/.local/share/argo/daemon`.
+
+## 0.15.0
+
+- Added persistent user settings at `~/.config/argo/settings.toml`.
+- ARGO creates the settings file automatically on first startup.
+- Voice input device, VAD timing, language, Ollama and database settings are loaded at startup.
+- Added `argo settings path` and `argo settings show` commands.
+- CLI options remain the highest-priority overrides.
+
+## 0.24.0
+
+- Prefer Whisper `small` for more accurate Italian speech recognition, with automatic fallback to installed `base`/`tiny` models.
+- Add configurable whisper.cpp initial prompt support.
+- Add persistent local Qwen3-TTS C neural speech backend with streamed PCM playback.
+- Keep macOS `say` as an automatic fallback when the neural backend is unavailable.
+- Add TTS/STT settings to `~/.config/argo/settings.toml` and `argo settings show`.
+- Preserve the stable v0.23 wake word, conversational session, streaming, and barge-in pipeline.

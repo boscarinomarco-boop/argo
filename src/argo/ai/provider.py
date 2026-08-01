@@ -1,3 +1,4 @@
+from collections.abc import Iterator
 from typing import Protocol, runtime_checkable
 
 from argo.ai.models import ChatRequest, ChatResponse
@@ -17,7 +18,18 @@ class AIProvider(Protocol):
         ...
 
 
+@runtime_checkable
+class StreamingAIProvider(AIProvider, Protocol):
+    """AI provider that can yield assistant text incrementally."""
+
+    def stream_chat(self, request: ChatRequest) -> Iterator[str]:
+        """Yield assistant text chunks as soon as they are available."""
+
+        ...
+
+
 __all__ = [
     "AIProvider",
     "AIProviderError",
+    "StreamingAIProvider",
 ]

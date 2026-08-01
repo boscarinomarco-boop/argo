@@ -1,7 +1,13 @@
 from __future__ import annotations
 
+import os
+import subprocess
+import sys
+import time as time_module
 from datetime import date, time
 from pathlib import Path
+from tempfile import TemporaryDirectory
+from time import perf_counter
 from typing import Annotated
 
 import typer
@@ -9,18 +15,99 @@ import typer
 from argo.ai.models import ChatMessage, ChatRequest, ChatRole
 from argo.ai.provider import AIProviderError
 from argo.application import Application, create_application
-from argo.config import settings
+from argo.config import SETTINGS_PATH, ensure_settings_file, settings
 from argo.conversation.models import Conversation
 from argo.conversation.repository import ConversationNotFoundError, ConversationRepository
+from argo.daemon.client import DaemonClient, DaemonClientError
+from argo.daemon.config import DaemonConfig
 from argo.memory.models import Memory, MemoryCategory
 from argo.memory.retrieval import MemoryRetriever
 from argo.productivity.models import TaskPriority
 from argo.productivity.repository import ProductivityNotFoundError
+from argo.voice.backends import (
+    FallbackSpeaker,
+    FFmpegRecorder,
+    FFmpegVADRecorder,
+    MacOSSpeaker,
+    Qwen3TTSSpeaker,
+    WhisperCppTranscriber,
+)
+from argo.voice.contracts import Speaker
+from argo.voice.errors import VoiceError
+from argo.voice.service import VoiceService
+from argo.voice.session import VoiceConversationSession
+from argo.voice.streaming import (
+    KeyboardBargeIn,
+    SentenceSegmenter,
+    SpeechQueue,
+    SpeechQueueError,
+    VoiceBargeInController,
+)
+from argo.voice.timings import VoiceTurnTimings
+from argo.voice.wakeword import WakeWordGate
+
+
+def _format_ollama_ns_metric(metrics: dict[str, object], key: str) -> str:
+    value = metrics.get(key)
+    if not isinstance(value, (int, float)):
+        return "n/d"
+    return f"{float(value) / 1_000_000_000:.3f}s"
+
+
+def _resolve_whisper_model(preferred: str) -> tuple[Path, bool]:
+    model_directory = Path.home() / ".local/share/argo/models"
+    preferred_name = preferred.strip().lower() or "small"
+    preferred_path = model_directory / f"ggml-{preferred_name}.bin"
+    if preferred_path.exists():
+        return preferred_path, False
+
+    for fallback_name in ("small", "base", "tiny"):
+        fallback_path = model_directory / f"ggml-{fallback_name}.bin"
+        if fallback_path.exists():
+            return fallback_path, fallback_name != preferred_name
+    return preferred_path, False
+
+
+def _build_voice_speaker(
+    backend: str,
+    *,
+    tts_voice: str | None,
+    tts_rate: int | None,
+    qwen_executable: str,
+    qwen_model_path: Path,
+    qwen_server_port: int,
+    qwen_speaker: str,
+    qwen_language: str,
+    qwen_instruct: str,
+    fallback_to_say: bool,
+) -> Speaker:
+    normalized = backend.strip().lower()
+    say_speaker = MacOSSpeaker(voice=tts_voice, rate=tts_rate)
+    if normalized == "say":
+        return say_speaker
+    if normalized not in {"auto", "qwen3tts", "qwen"}:
+        raise typer.BadParameter("tts_backend deve essere uno tra: auto, qwen3tts, say")
+
+    qwen_speaker_backend = Qwen3TTSSpeaker(
+        model_path=qwen_model_path,
+        executable=qwen_executable,
+        speaker=qwen_speaker,
+        language=qwen_language,
+        server_port=qwen_server_port,
+        instruct=qwen_instruct or None,
+    )
+    if normalized == "auto" or fallback_to_say:
+        return FallbackSpeaker(primary=qwen_speaker_backend, fallback=say_speaker)
+    return qwen_speaker_backend
+
 
 task_app = typer.Typer(help="Gestisce i task locali.", no_args_is_help=True)
 note_app = typer.Typer(help="Gestisce le note locali.", no_args_is_help=True)
 agenda_app = typer.Typer(help="Gestisce l'agenda locale.", no_args_is_help=True)
 export_app = typer.Typer(help="Esporta i dati di produttività.", no_args_is_help=True)
+goal_app = typer.Typer(help="Pianifica ed esegue obiettivi multi-step.", no_args_is_help=True)
+daemon_app = typer.Typer(help="Gestisce il processo ARGO residente.", no_args_is_help=True)
+settings_app = typer.Typer(help="Gestisce la configurazione locale.", no_args_is_help=True)
 
 app = typer.Typer(
     name="argo",
@@ -31,6 +118,9 @@ app.add_typer(task_app, name="task")
 app.add_typer(note_app, name="note")
 app.add_typer(agenda_app, name="agenda")
 app.add_typer(export_app, name="export")
+app.add_typer(goal_app, name="goal")
+app.add_typer(daemon_app, name="daemon")
+app.add_typer(settings_app, name="settings")
 
 _EXIT_COMMANDS = {"/exit", "/quit", "exit", "quit"}
 
@@ -533,6 +623,78 @@ def export_all(
         application.close()
 
 
+@goal_app.command("plan")
+def goal_plan(
+    goal: Annotated[str, typer.Argument(help="Obiettivo da decomporre.")],
+    max_steps: Annotated[int, typer.Option("--max-steps", min=1, max=12)] = 6,
+    model: Annotated[str, typer.Option("--model", "-m")] = settings.ollama_model,
+    host: Annotated[str, typer.Option("--host")] = settings.ollama_host,
+    database: Annotated[Path, typer.Option("--database", "-d")] = settings.database_path,
+) -> None:
+    """Create and print an agent plan without executing it."""
+
+    application = _open_application(database, model, host)
+    try:
+        plan = application.agent.plan(goal, max_steps=max_steps)
+        typer.echo(f"Obiettivo: {plan.goal}")
+        for index, step in enumerate(plan.steps, start=1):
+            tool = f" [{step.tool_name}]" if step.tool_name else ""
+            approval = " [approvazione]" if step.sensitive else ""
+            typer.echo(f"{index}. {step.description}{tool}{approval}")
+    except Exception as error:
+        typer.echo(f"Impossibile creare il piano: {error}", err=True)
+        raise typer.Exit(code=1) from None
+    finally:
+        application.close()
+
+
+@goal_app.command("run")
+def goal_run(
+    goal: Annotated[str, typer.Argument(help="Obiettivo da eseguire.")],
+    max_steps: Annotated[int, typer.Option("--max-steps", min=1, max=12)] = 6,
+    approve: Annotated[bool, typer.Option("--approve", help="Approva gli step sensibili.")] = False,
+    model: Annotated[str, typer.Option("--model", "-m")] = settings.ollama_model,
+    host: Annotated[str, typer.Option("--host")] = settings.ollama_host,
+    database: Annotated[Path, typer.Option("--database", "-d")] = settings.database_path,
+) -> None:
+    """Plan and execute an agent goal."""
+
+    application = _open_application(database, model, host)
+    try:
+        plan = application.agent.plan(goal, max_steps=max_steps)
+        typer.echo(f"Piano creato: {len(plan.steps)} step")
+        result = application.agent.execute(plan, approved=approve)
+        typer.echo(f"Esecuzione {result.run_id}: {result.status.value}")
+        for step_id, output in result.outputs.items():
+            typer.echo(f"- {step_id}: {output}")
+    except Exception as error:
+        typer.echo(f"Esecuzione fallita: {error}", err=True)
+        raise typer.Exit(code=1) from None
+    finally:
+        application.close()
+
+
+@goal_app.command("history")
+def goal_history(
+    limit: Annotated[int, typer.Option("--limit", min=1, max=100)] = 20,
+    database: Annotated[Path, typer.Option("--database", "-d")] = settings.database_path,
+) -> None:
+    """Show recent agent executions."""
+
+    application = _productivity_application(database)
+    try:
+        runs = application.agent.history(limit=limit)
+        if not runs:
+            typer.echo("Nessuna esecuzione agentica.")
+            return
+        for run in runs:
+            typer.echo(f"{run.id}. [{run.status.value}] {run.goal}")
+            if run.error:
+                typer.echo(f"   errore: {run.error}")
+    finally:
+        application.close()
+
+
 @app.command()
 def ask(
     question: Annotated[str, typer.Argument(help="Domanda da inviare ad ARGO.")],
@@ -772,9 +934,13 @@ def memories(
             return
 
         for record in records:
+            confidence_value = record["confidence"]
+            if not isinstance(confidence_value, (int, float, str)):
+                raise TypeError("Memory confidence must be numeric")
+            confidence = float(confidence_value)
             typer.echo(
                 f"{record['id']}. [{record['category']}] {record['value']} "
-                f"(fonte: {record['source']}, confidenza: {float(record['confidence']):.2f})"
+                f"(fonte: {record['source']}, confidenza: {confidence:.2f})"
             )
     finally:
         application.close()
@@ -879,6 +1045,631 @@ def chat(
         _consolidate_conversation_memories(application, conversation)
     finally:
         application.close()
+
+
+@app.command()
+def voice(
+    model_path: Annotated[
+        Path | None,
+        typer.Option("--whisper-model", help="Percorso del modello whisper.cpp GGML."),
+    ] = None,
+    whisper_executable: Annotated[str, typer.Option("--whisper-bin")] = "whisper-cli",
+    input_device: Annotated[str, typer.Option("--input-device")] = settings.voice_input_device,
+    language: Annotated[str, typer.Option("--language", "-l")] = settings.voice_language,
+    whisper_model: Annotated[
+        str,
+        typer.Option("--whisper-model-name", help="Modello Whisper: tiny, base, small, medium..."),
+    ] = settings.voice_whisper_model,
+    whisper_prompt: Annotated[
+        str,
+        typer.Option("--whisper-prompt", help="Contesto iniziale passato a whisper.cpp."),
+    ] = settings.voice_whisper_prompt,
+    tts_backend: Annotated[
+        str,
+        typer.Option("--tts-backend", help="Backend TTS: auto, qwen3tts oppure say."),
+    ] = settings.voice_tts_backend,
+    tts_voice: Annotated[str | None, typer.Option("--voice")] = None,
+    tts_rate: Annotated[int | None, typer.Option("--rate", min=80, max=500)] = None,
+    tts_executable: Annotated[str, typer.Option("--tts-bin")] = settings.voice_tts_executable,
+    tts_model_path: Annotated[Path, typer.Option("--tts-model")] = settings.voice_tts_model_path,
+    tts_server_port: Annotated[
+        int, typer.Option("--tts-port", min=1024, max=65535)
+    ] = settings.voice_tts_server_port,
+    tts_speaker: Annotated[str, typer.Option("--tts-speaker")] = settings.voice_tts_speaker,
+    tts_language: Annotated[str, typer.Option("--tts-language")] = settings.voice_tts_language,
+    tts_instruct: Annotated[str, typer.Option("--tts-instruct")] = settings.voice_tts_instruct,
+    text: Annotated[
+        str | None,
+        typer.Option("--text", help="Salta il microfono e usa questo testo."),
+    ] = None,
+    once: Annotated[bool, typer.Option("--once", help="Esegue un solo turno.")] = False,
+    model: Annotated[str, typer.Option("--model", "-m")] = settings.ollama_model,
+    host: Annotated[str, typer.Option("--host")] = settings.ollama_host,
+    database: Annotated[Path, typer.Option("--database", "-d")] = settings.database_path,
+    use_daemon: Annotated[bool, typer.Option("--daemon", help="Usa il daemon locale.")] = False,
+    daemon_port: Annotated[int, typer.Option("--daemon-port")] = 8765,
+    hands_free: Annotated[
+        bool,
+        typer.Option(
+            "--hands-free",
+            help="Termina automaticamente la registrazione dopo il silenzio.",
+        ),
+    ] = False,
+    silence_duration: Annotated[
+        float,
+        typer.Option("--silence-duration", min=0.3, max=5.0),
+    ] = settings.voice_silence_duration,
+    max_utterance: Annotated[
+        float,
+        typer.Option("--max-utterance", min=2.0, max=120.0),
+    ] = settings.voice_max_utterance,
+    show_timings: Annotated[
+        bool,
+        typer.Option("--timings/--no-timings", help="Mostra i tempi di ogni fase vocale."),
+    ] = True,
+    interruptible: Annotated[
+        bool,
+        typer.Option(
+            "--interruptible/--no-interruptible",
+            help="Permette di interrompere la voce di ARGO premendo Invio.",
+        ),
+    ] = settings.voice_interruptible,
+    voice_barge_in: Annotated[
+        bool,
+        typer.Option(
+            "--voice-barge-in/--no-voice-barge-in",
+            help="Interrompe ARGO quando rileva la tua voce (sperimentale; consigliate cuffie).",
+        ),
+    ] = settings.voice_barge_in,
+    barge_in_threshold_db: Annotated[
+        int,
+        typer.Option("--barge-in-threshold-db", min=-80, max=0),
+    ] = settings.voice_barge_in_threshold_db,
+    barge_in_min_speech: Annotated[
+        float,
+        typer.Option("--barge-in-min-speech", min=0.1, max=2.0),
+    ] = settings.voice_barge_in_min_speech,
+    barge_in_grace_period: Annotated[
+        float,
+        typer.Option("--barge-in-grace-period", min=0.0, max=5.0),
+    ] = settings.voice_barge_in_grace_period,
+    always_on: Annotated[
+        bool,
+        typer.Option(
+            "--always-on/--no-always-on",
+            help="Resta in standby e si attiva solo dopo la wake word.",
+        ),
+    ] = settings.voice_always_on,
+    wake_word: Annotated[
+        str,
+        typer.Option("--wake-word", help="Parola o frase che attiva ARGO."),
+    ] = settings.voice_wake_word,
+    wake_acknowledgement: Annotated[
+        bool,
+        typer.Option(
+            "--wake-ack/--no-wake-ack",
+            help="Conferma vocalmente quando ARGO sente solo la wake word.",
+        ),
+    ] = settings.voice_wake_acknowledgement,
+    conversation_session: Annotated[
+        bool,
+        typer.Option(
+            "--conversation-session/--no-conversation-session",
+            help="Mantiene attiva una breve sessione dopo la wake word.",
+        ),
+    ] = settings.voice_conversation_session,
+    conversation_timeout: Annotated[
+        float,
+        typer.Option("--conversation-timeout", min=1.0, max=300.0),
+    ] = settings.voice_conversation_timeout,
+    conversation_max_followups: Annotated[
+        int,
+        typer.Option("--conversation-max-followups", min=0, max=100),
+    ] = settings.voice_conversation_max_followups,
+) -> None:
+    """Start a low-latency voice conversation with streamed LLM and speech."""
+
+    if model_path is None:
+        model_path, used_fallback_model = _resolve_whisper_model(whisper_model)
+        if used_fallback_model:
+            typer.echo(f"[STT] {whisper_model} non trovato; uso temporaneamente {model_path.name}.")
+
+    speaker_backend = _build_voice_speaker(
+        tts_backend,
+        tts_voice=tts_voice,
+        tts_rate=tts_rate,
+        qwen_executable=tts_executable,
+        qwen_model_path=tts_model_path,
+        qwen_server_port=tts_server_port,
+        qwen_speaker=tts_speaker,
+        qwen_language=tts_language,
+        qwen_instruct=tts_instruct,
+        fallback_to_say=settings.voice_tts_fallback_to_say,
+    )
+
+    application = None if use_daemon else _open_application(database, model, host)
+    effective_hands_free = hands_free or always_on
+    voice_service = VoiceService(
+        recorder=(
+            FFmpegVADRecorder(
+                input_device=input_device,
+                silence_duration=silence_duration,
+                max_duration=max_utterance,
+            )
+            if effective_hands_free
+            else FFmpegRecorder(input_device=input_device)
+        ),
+        transcriber=WhisperCppTranscriber(
+            model_path=model_path,
+            executable=whisper_executable,
+            language=language,
+            initial_prompt=whisper_prompt or None,
+        ),
+        speaker=speaker_backend,
+    )
+    voice_service.start()
+    if isinstance(speaker_backend, FallbackSpeaker) and speaker_backend.using_fallback:
+        typer.echo("[TTS] Qwen3-TTS non disponibile: uso macOS say come fallback.")
+    elif tts_backend.strip().lower() != "say":
+        typer.echo(f"[TTS] Qwen3-TTS attivo — voce {tts_speaker}, lingua {tts_language}.")
+    wake_gate = WakeWordGate(wake_word) if always_on else None
+    conversation = VoiceConversationSession(
+        timeout_seconds=conversation_timeout,
+        max_followup_turns=conversation_max_followups,
+        end_phrases=settings.voice_conversation_end_phrases,
+    )
+    voice_instruction = (
+        "Modalità vocale: rispondi in italiano in modo naturale e conciso. "
+        "Preferisci da una a tre frasi brevi. Evita markdown, tabelle ed elenchi "
+        "salvo richiesta esplicita dell'utente."
+    )
+
+    try:
+        conversation_id: int | None = None
+        if application is not None:
+            conversation_id = application.conversations.create_conversation(
+                title="Voice session"
+            ).id
+        daemon_client = DaemonClient(port=daemon_port)
+        typer.echo("ARGO Voice streaming — premi Ctrl+C per uscire.")
+        if interruptible:
+            typer.echo("Durante la risposta di ARGO, premi Invio per interromperlo e parlare.")
+        if voice_barge_in:
+            typer.echo(
+                "Barge-in vocale attivo (sperimentale): parla per interrompere ARGO. "
+                "Funziona meglio con cuffie o poco ritorno audio nel microfono."
+            )
+        if always_on:
+            typer.echo(f'Modalità always-on attiva — pronuncia "{wake_word}" per attivare ARGO.')
+            if conversation_session:
+                typer.echo(
+                    "Sessione conversazionale attiva: dopo la wake word puoi continuare "
+                    f"senza ripeterla per {conversation_max_followups} follow-up "
+                    f"o {conversation_timeout:.0f}s di inattività."
+                )
+        pending_text = text
+
+        while True:
+            try:
+                recording_seconds = 0.0
+                transcription_seconds = 0.0
+                used_pending_text = pending_text is not None
+                if used_pending_text:
+                    assert pending_text is not None
+                    user_text = pending_text.strip()
+                    pending_text = None
+                else:
+                    with TemporaryDirectory(prefix="argo-voice-") as directory:
+                        audio_path = Path(directory) / "input.wav"
+                        if effective_hands_free:
+                            typer.echo("Parla ora; termino automaticamente dopo il silenzio...")
+                        else:
+                            input("Premi Invio per parlare... ")
+                        listen_result = voice_service.listen_with_timings(audio_path)
+                        user_text = listen_result.text
+                        recording_seconds = listen_result.recording_seconds
+                        transcription_seconds = listen_result.transcription_seconds
+                        if show_timings:
+                            typer.echo(
+                                "[tempi] input "
+                                f"{listen_result.timings.total_seconds:.2f}s "
+                                f"(registrazione {listen_result.recording_seconds:.2f}s — "
+                                f"trascrizione {listen_result.transcription_seconds:.2f}s)"
+                            )
+
+                if not user_text:
+                    continue
+
+                if wake_gate is not None and not used_pending_text:
+                    wake_match = wake_gate.match(user_text)
+                    if wake_match.matched:
+                        if conversation_session:
+                            conversation.open()
+                        if wake_match.command:
+                            user_text = wake_match.command
+                            typer.echo(f'[wake] "{wake_word}" rilevata')
+                        else:
+                            typer.echo(f'[wake] "{wake_word}" rilevata — ti ascolto...')
+                            if wake_acknowledgement:
+                                voice_service.speak("Sì?")
+                            with TemporaryDirectory(prefix="argo-wake-") as directory:
+                                audio_path = Path(directory) / "command.wav"
+                                listen_result = voice_service.listen_with_timings(audio_path)
+                                user_text = listen_result.text.strip()
+                                recording_seconds += listen_result.recording_seconds
+                                transcription_seconds += listen_result.transcription_seconds
+                            if not user_text:
+                                continue
+                    elif conversation_session and conversation.active:
+                        decision = conversation.accept_followup(user_text)
+                        if decision.ended:
+                            typer.echo("[sessione] chiusa — ritorno in standby")
+                            continue
+                        if decision.accepted:
+                            typer.echo(
+                                "[sessione] follow-up accettato senza wake word "
+                                f"({conversation.remaining_followups} rimanenti)"
+                            )
+                        else:
+                            if show_timings:
+                                typer.echo("[wake] sessione scaduta — wake word richiesta")
+                            continue
+                    else:
+                        if show_timings:
+                            typer.echo("[wake] ignorato — wake word non rilevata")
+                        continue
+
+                typer.echo(f"Tu: {user_text}")
+                response_started = perf_counter()
+                first_token_at: float | None = None
+                first_sentence_at: float | None = None
+                segmenter = SentenceSegmenter()
+                voice_barge_controller = VoiceBargeInController(
+                    input_device=input_device,
+                    enabled=voice_barge_in,
+                    threshold_db=barge_in_threshold_db,
+                    min_speech_seconds=barge_in_min_speech,
+                    grace_period_seconds=barge_in_grace_period,
+                )
+                speech_queue = SpeechQueue(
+                    voice_service.speak,
+                    stop_speaking=voice_service.stop_speaking,
+                    on_first_start=(voice_barge_controller.start if voice_barge_in else None),
+                )
+                voice_barge_controller.bind(speech_queue)
+                speech_queue.start()
+                barge_in = KeyboardBargeIn(speech_queue.cancel) if interruptible else None
+                if barge_in is not None:
+                    barge_in.start()
+                typer.echo("ARGO: ", nl=False)
+                ollama_metrics: dict[str, object] = {}
+
+                try:
+                    if use_daemon:
+                        stream = daemon_client.chat_stream(
+                            user_text,
+                            conversation_id,
+                            response_instruction=voice_instruction,
+                        )
+                        for event in stream:
+                            event_type = event.get("type")
+                            if event_type == "start":
+                                conversation_id = int(event["conversation_id"])
+                                continue
+                            if event_type == "metrics":
+                                raw_metrics = event.get("metrics", {})
+                                if isinstance(raw_metrics, dict):
+                                    ollama_metrics = raw_metrics
+                                continue
+                            if event_type != "chunk":
+                                continue
+                            chunk = str(event.get("content", ""))
+                            if not chunk:
+                                continue
+                            now = perf_counter()
+                            if first_token_at is None:
+                                first_token_at = now
+                            typer.echo(chunk, nl=False)
+                            for sentence in segmenter.feed(chunk):
+                                if first_sentence_at is None:
+                                    first_sentence_at = perf_counter()
+                                speech_queue.enqueue(sentence)
+                    else:
+                        assert application is not None
+                        assert conversation_id is not None
+                        for chunk in application.chat.stream_message(
+                            conversation_id,
+                            user_text,
+                            response_instruction=voice_instruction,
+                        ):
+                            now = perf_counter()
+                            if first_token_at is None:
+                                first_token_at = now
+                            typer.echo(chunk, nl=False)
+                            for sentence in segmenter.feed(chunk):
+                                if first_sentence_at is None:
+                                    first_sentence_at = perf_counter()
+                                speech_queue.enqueue(sentence)
+
+                    final_segment = segmenter.flush()
+                    if final_segment is not None:
+                        if first_sentence_at is None:
+                            first_sentence_at = perf_counter()
+                        speech_queue.enqueue(final_segment)
+                    llm_completed_at = perf_counter()
+                    typer.echo()
+                    speech_queue.wait()
+                    speech_completed_at = perf_counter()
+                    first_audio_at = speech_queue.first_started_at
+                finally:
+                    if barge_in is not None:
+                        barge_in.close()
+                    voice_barge_controller.close()
+                    speech_queue.close()
+
+                if speech_queue.cancelled:
+                    typer.echo("[voce] risposta interrotta — ascolto riattivato.")
+
+                if conversation_session and conversation.active:
+                    conversation.touch()
+
+                if show_timings:
+                    llm_first_token_seconds = (
+                        None if first_token_at is None else first_token_at - response_started
+                    )
+                    llm_first_sentence_seconds = (
+                        None if first_sentence_at is None else first_sentence_at - response_started
+                    )
+                    first_audio_seconds = (
+                        None if first_audio_at is None else first_audio_at - response_started
+                    )
+                    speech_duration_seconds = (
+                        0.0 if first_audio_at is None else speech_completed_at - first_audio_at
+                    )
+                    turn_timings = VoiceTurnTimings(
+                        recording_seconds=recording_seconds,
+                        transcription_seconds=transcription_seconds,
+                        llm_first_token_seconds=llm_first_token_seconds,
+                        llm_first_sentence_seconds=llm_first_sentence_seconds,
+                        first_audio_seconds=first_audio_seconds,
+                        llm_total_seconds=llm_completed_at - response_started,
+                        speech_duration_seconds=speech_duration_seconds,
+                        post_input_seconds=speech_completed_at - response_started,
+                    )
+
+                    def _format_optional(value: float | None) -> str:
+                        return "n/d" if value is None else f"{value:.2f}s"
+
+                    typer.echo(
+                        "[tempi] first token "
+                        f"{_format_optional(turn_timings.llm_first_token_seconds)} — "
+                        "prima frase "
+                        f"{_format_optional(turn_timings.llm_first_sentence_seconds)} — "
+                        "primo audio "
+                        f"{_format_optional(turn_timings.first_audio_seconds)}"
+                    )
+                    typer.echo(
+                        f"[tempi] LLM totale {turn_timings.llm_total_seconds:.2f}s — "
+                        f"voce {turn_timings.speech_duration_seconds:.2f}s — "
+                        f"totale {turn_timings.total_seconds:.2f}s"
+                    )
+                    if ollama_metrics:
+                        prepare = ollama_metrics.get("prepare_seconds")
+                        prepare_label = (
+                            f"{float(prepare):.3f}s" if isinstance(prepare, (int, float)) else "n/d"
+                        )
+                        load_label = _format_ollama_ns_metric(ollama_metrics, "load_duration")
+                        prompt_eval_label = _format_ollama_ns_metric(
+                            ollama_metrics, "prompt_eval_duration"
+                        )
+                        eval_label = _format_ollama_ns_metric(ollama_metrics, "eval_duration")
+                        typer.echo(
+                            "[ollama] prepare "
+                            f"{prepare_label} — load {load_label} — "
+                            f"prompt eval {prompt_eval_label} — eval {eval_label}"
+                        )
+                        typer.echo(
+                            "[prompt] "
+                            f"{ollama_metrics.get('prompt_messages', 'n/d')} messaggi — "
+                            f"{ollama_metrics.get('prompt_characters', 'n/d')} caratteri — "
+                            f"memorie {ollama_metrics.get('retrieved_memories', 'n/d')} — "
+                            f"knowledge {ollama_metrics.get('retrieved_knowledge', 'n/d')}"
+                        )
+                        typer.echo(
+                            "[context] knowledge "
+                            f"{ollama_metrics.get('knowledge_policy', 'n/d')} — "
+                            f"{ollama_metrics.get('knowledge_characters', 'n/d')} caratteri — "
+                            f"soglia {ollama_metrics.get('knowledge_effective_threshold', 'n/d')}"
+                        )
+
+                if once or text is not None:
+                    break
+            except (
+                AIProviderError,
+                VoiceError,
+                DaemonClientError,
+                SpeechQueueError,
+            ) as error:
+                typer.echo(f"Errore voce: {error}", err=True)
+                raise typer.Exit(code=1) from None
+            except (EOFError, KeyboardInterrupt):
+                typer.echo("\nSessione vocale terminata.")
+                break
+    finally:
+        voice_service.close()
+        if application is not None:
+            application.close()
+
+
+@daemon_app.command("run", hidden=True)
+def daemon_run(
+    daemon_host: Annotated[str, typer.Option("--daemon-host")] = "127.0.0.1",
+    port: Annotated[int, typer.Option("--port")] = 8765,
+    model: Annotated[str, typer.Option("--model", "-m")] = settings.ollama_model,
+    host: Annotated[str, typer.Option("--host")] = settings.ollama_host,
+    database: Annotated[Path, typer.Option("--database", "-d")] = settings.database_path,
+) -> None:
+    """Run the local daemon in the foreground."""
+
+    from argo.daemon.server import ArgoHTTPServer, DaemonService
+
+    application = _open_application(database, model, host)
+    server = ArgoHTTPServer((daemon_host, port), DaemonService(application))
+    typer.echo(f"ARGO daemon in ascolto su http://{daemon_host}:{port}")
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        typer.echo("\nDaemon arrestato.")
+    finally:
+        server.server_close()
+        application.close()
+
+
+@daemon_app.command("start")
+def daemon_start(
+    daemon_host: Annotated[str, typer.Option("--daemon-host")] = "127.0.0.1",
+    port: Annotated[int, typer.Option("--port")] = 8765,
+    model: Annotated[str, typer.Option("--model", "-m")] = settings.ollama_model,
+    host: Annotated[str, typer.Option("--host")] = settings.ollama_host,
+    database: Annotated[Path, typer.Option("--database", "-d")] = settings.database_path,
+) -> None:
+    """Start ARGO as a detached local process."""
+
+    config = DaemonConfig(host=daemon_host, port=port)
+    config.runtime_dir.mkdir(parents=True, exist_ok=True)
+    client = DaemonClient(host=daemon_host, port=port, timeout=2.0)
+    try:
+        client.health()
+    except DaemonClientError:
+        pass
+    else:
+        typer.echo(f"Il daemon è già attivo su {daemon_host}:{port}.")
+        return
+
+    command = [
+        sys.executable,
+        "-m",
+        "argo.daemon.runner",
+        "--host",
+        daemon_host,
+        "--port",
+        str(port),
+        "--database",
+        str(database),
+        "--model",
+        model,
+        "--ollama-host",
+        host,
+    ]
+    with config.log_path.open("ab") as log_file:
+        process = subprocess.Popen(
+            command,
+            stdin=subprocess.DEVNULL,
+            stdout=log_file,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+            env=os.environ.copy(),
+        )
+    config.pid_path.write_text(str(process.pid), encoding="utf-8")
+    for _ in range(30):
+        time_module.sleep(0.1)
+        try:
+            client.health()
+        except DaemonClientError:
+            continue
+        typer.echo(f"Daemon ARGO avviato (PID {process.pid}) su {daemon_host}:{port}.")
+        return
+    typer.echo(f"Il daemon non ha risposto. Controlla {config.log_path}", err=True)
+    raise typer.Exit(code=1)
+
+
+@settings_app.command("path")
+def settings_path() -> None:
+    """Show the settings file used by ARGO."""
+
+    typer.echo(str(ensure_settings_file()))
+
+
+@settings_app.command("show")
+def settings_show() -> None:
+    """Show the effective settings loaded by ARGO."""
+
+    typer.echo(f"File: {SETTINGS_PATH}")
+    typer.echo(f"Voice input device: {settings.voice_input_device}")
+    typer.echo(f"Voice silence duration: {settings.voice_silence_duration}")
+    typer.echo(f"Voice max utterance: {settings.voice_max_utterance}")
+    typer.echo(f"Voice language: {settings.voice_language}")
+    typer.echo(f"Whisper model: {settings.voice_whisper_model}")
+    typer.echo(f"Whisper prompt: {settings.voice_whisper_prompt}")
+    typer.echo(f"TTS backend: {settings.voice_tts_backend}")
+    typer.echo(f"TTS executable: {settings.voice_tts_executable}")
+    typer.echo(f"TTS model path: {settings.voice_tts_model_path}")
+    typer.echo(f"TTS server port: {settings.voice_tts_server_port}")
+    typer.echo(f"TTS speaker: {settings.voice_tts_speaker}")
+    typer.echo(f"TTS language: {settings.voice_tts_language}")
+    typer.echo(f"TTS instruct: {settings.voice_tts_instruct or '(none)'}")
+    typer.echo(f"TTS fallback to say: {settings.voice_tts_fallback_to_say}")
+    typer.echo(f"Voice interruptible: {settings.voice_interruptible}")
+    typer.echo(f"Voice barge-in: {settings.voice_barge_in}")
+    typer.echo(f"Barge-in threshold dB: {settings.voice_barge_in_threshold_db}")
+    typer.echo(f"Barge-in min speech: {settings.voice_barge_in_min_speech}")
+    typer.echo(f"Barge-in grace period: {settings.voice_barge_in_grace_period}")
+    typer.echo(f"Voice always-on: {settings.voice_always_on}")
+    typer.echo(f"Wake word: {settings.voice_wake_word}")
+    typer.echo(f"Wake acknowledgement: {settings.voice_wake_acknowledgement}")
+    typer.echo(f"Conversation session: {settings.voice_conversation_session}")
+    typer.echo(f"Conversation timeout: {settings.voice_conversation_timeout}")
+    typer.echo(f"Conversation max follow-ups: {settings.voice_conversation_max_followups}")
+    typer.echo("Conversation end phrases: " + ", ".join(settings.voice_conversation_end_phrases))
+    typer.echo(f"Ollama host: {settings.ollama_host}")
+    typer.echo(f"Ollama model: {settings.ollama_model}")
+    typer.echo(f"Ollama keep alive: {settings.ollama_keep_alive}")
+    typer.echo(f"Ollama warmup: {settings.ollama_warmup}")
+    typer.echo(f"Prompt history messages: {settings.prompt_max_history_messages}")
+    typer.echo(f"Prompt memories: {settings.prompt_max_memories}")
+    typer.echo(f"Prompt documents: {settings.prompt_max_documents}")
+    typer.echo(f"Knowledge minimum score: {settings.prompt_knowledge_minimum_score}")
+    typer.echo(f"Knowledge score window: {settings.prompt_knowledge_score_window}")
+    typer.echo(f"Knowledge max characters: {settings.prompt_knowledge_max_characters}")
+    typer.echo(f"Knowledge skip conversational: {settings.prompt_knowledge_skip_conversational}")
+    typer.echo(f"Database: {settings.database_path}")
+
+
+@daemon_app.command("status")
+def daemon_status(
+    daemon_host: Annotated[str, typer.Option("--daemon-host")] = "127.0.0.1",
+    port: Annotated[int, typer.Option("--port")] = 8765,
+) -> None:
+    """Show daemon health and runtime information."""
+
+    try:
+        health = DaemonClient(host=daemon_host, port=port, timeout=3.0).health()
+    except DaemonClientError as error:
+        typer.echo(f"Daemon non attivo: {error}", err=True)
+        raise typer.Exit(code=1) from None
+    typer.echo(f"Daemon: {health['status']}")
+    typer.echo(f"Modello: {health['model']}")
+    typer.echo(f"Database: {health['database']}")
+    typer.echo(f"Ollama: {health['ollama_status']}")
+    typer.echo(f"Keep alive: {health.get('keep_alive', 'n/d')}")
+    typer.echo(f"Warm-up: {'eseguito' if health.get('warmup') else 'nessun dato'}")
+
+
+@daemon_app.command("stop")
+def daemon_stop(
+    daemon_host: Annotated[str, typer.Option("--daemon-host")] = "127.0.0.1",
+    port: Annotated[int, typer.Option("--port")] = 8765,
+) -> None:
+    """Stop the running local daemon."""
+
+    config = DaemonConfig(host=daemon_host, port=port)
+    try:
+        DaemonClient(host=daemon_host, port=port, timeout=5.0).shutdown()
+    except DaemonClientError as error:
+        typer.echo(f"Daemon non attivo: {error}", err=True)
+        raise typer.Exit(code=1) from None
+    config.pid_path.unlink(missing_ok=True)
+    typer.echo("Arresto del daemon richiesto.")
 
 
 if __name__ == "__main__":
