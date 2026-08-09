@@ -28,11 +28,8 @@ from argo.voice.backends import (
     FallbackSpeaker,
     FFmpegRecorder,
     FFmpegVADRecorder,
-    MacOSSpeaker,
-    Qwen3TTSSpeaker,
     WhisperCppTranscriber,
 )
-from argo.voice.contracts import Speaker
 from argo.voice.errors import VoiceError
 from argo.voice.service import VoiceService
 from argo.voice.session import VoiceConversationSession
@@ -43,7 +40,9 @@ from argo.voice.streaming import (
     SpeechQueueError,
     VoiceBargeInController,
 )
+from argo.voice.text import AssistantPrefixFilter
 from argo.voice.timings import VoiceTurnTimings
+from argo.voice.tts import build_speaker
 from argo.voice.wakeword import WakeWordGate
 
 
@@ -66,39 +65,6 @@ def _resolve_whisper_model(preferred: str) -> tuple[Path, bool]:
         if fallback_path.exists():
             return fallback_path, fallback_name != preferred_name
     return preferred_path, False
-
-
-def _build_voice_speaker(
-    backend: str,
-    *,
-    tts_voice: str | None,
-    tts_rate: int | None,
-    qwen_executable: str,
-    qwen_model_path: Path,
-    qwen_server_port: int,
-    qwen_speaker: str,
-    qwen_language: str,
-    qwen_instruct: str,
-    fallback_to_say: bool,
-) -> Speaker:
-    normalized = backend.strip().lower()
-    say_speaker = MacOSSpeaker(voice=tts_voice, rate=tts_rate)
-    if normalized == "say":
-        return say_speaker
-    if normalized not in {"auto", "qwen3tts", "qwen"}:
-        raise typer.BadParameter("tts_backend deve essere uno tra: auto, qwen3tts, say")
-
-    qwen_speaker_backend = Qwen3TTSSpeaker(
-        model_path=qwen_model_path,
-        executable=qwen_executable,
-        speaker=qwen_speaker,
-        language=qwen_language,
-        server_port=qwen_server_port,
-        instruct=qwen_instruct or None,
-    )
-    if normalized == "auto" or fallback_to_say:
-        return FallbackSpeaker(primary=qwen_speaker_backend, fallback=say_speaker)
-    return qwen_speaker_backend
 
 
 task_app = typer.Typer(help="Gestisce i task locali.", no_args_is_help=True)
@@ -1066,18 +1032,16 @@ def voice(
     ] = settings.voice_whisper_prompt,
     tts_backend: Annotated[
         str,
-        typer.Option("--tts-backend", help="Backend TTS: auto, qwen3tts oppure say."),
+        typer.Option("--tts-backend", help="Backend TTS: auto, kokoro oppure say."),
     ] = settings.voice_tts_backend,
-    tts_voice: Annotated[str | None, typer.Option("--voice")] = None,
-    tts_rate: Annotated[int | None, typer.Option("--rate", min=80, max=500)] = None,
-    tts_executable: Annotated[str, typer.Option("--tts-bin")] = settings.voice_tts_executable,
-    tts_model_path: Annotated[Path, typer.Option("--tts-model")] = settings.voice_tts_model_path,
-    tts_server_port: Annotated[
-        int, typer.Option("--tts-port", min=1024, max=65535)
-    ] = settings.voice_tts_server_port,
-    tts_speaker: Annotated[str, typer.Option("--tts-speaker")] = settings.voice_tts_speaker,
+    tts_model: Annotated[str, typer.Option("--tts-model")] = settings.voice_tts_model,
+    tts_voice: Annotated[str, typer.Option("--tts-voice")] = settings.voice_tts_voice,
     tts_language: Annotated[str, typer.Option("--tts-language")] = settings.voice_tts_language,
-    tts_instruct: Annotated[str, typer.Option("--tts-instruct")] = settings.voice_tts_instruct,
+    tts_speed: Annotated[
+        float, typer.Option("--tts-speed", min=0.25, max=3.0)
+    ] = settings.voice_tts_speed,
+    say_voice: Annotated[str | None, typer.Option("--say-voice")] = None,
+    say_rate: Annotated[int | None, typer.Option("--say-rate", min=80, max=500)] = None,
     text: Annotated[
         str | None,
         typer.Option("--text", help="Salta il microfono e usa questo testo."),
@@ -1174,18 +1138,19 @@ def voice(
         if used_fallback_model:
             typer.echo(f"[STT] {whisper_model} non trovato; uso temporaneamente {model_path.name}.")
 
-    speaker_backend = _build_voice_speaker(
-        tts_backend,
-        tts_voice=tts_voice,
-        tts_rate=tts_rate,
-        qwen_executable=tts_executable,
-        qwen_model_path=tts_model_path,
-        qwen_server_port=tts_server_port,
-        qwen_speaker=tts_speaker,
-        qwen_language=tts_language,
-        qwen_instruct=tts_instruct,
-        fallback_to_say=settings.voice_tts_fallback_to_say,
-    )
+    try:
+        speaker_backend = build_speaker(
+            tts_backend,
+            kokoro_model=tts_model,
+            kokoro_voice=tts_voice,
+            kokoro_language=tts_language,
+            kokoro_speed=tts_speed,
+            fallback_to_say=settings.voice_tts_fallback_to_say,
+            say_voice=say_voice,
+            say_rate=say_rate,
+        )
+    except ValueError as error:
+        raise typer.BadParameter(str(error)) from None
 
     application = None if use_daemon else _open_application(database, model, host)
     effective_hands_free = hands_free or always_on
@@ -1209,9 +1174,12 @@ def voice(
     )
     voice_service.start()
     if isinstance(speaker_backend, FallbackSpeaker) and speaker_backend.using_fallback:
-        typer.echo("[TTS] Qwen3-TTS non disponibile: uso macOS say come fallback.")
+        typer.echo("[TTS] Kokoro non disponibile: uso macOS say come fallback.")
     elif tts_backend.strip().lower() != "say":
-        typer.echo(f"[TTS] Qwen3-TTS attivo — voce {tts_speaker}, lingua {tts_language}.")
+        typer.echo(
+            f"[TTS] Kokoro attivo — voce {tts_voice}, lingua {tts_language}, "
+            f"velocità {tts_speed:.2f}x."
+        )
     wake_gate = WakeWordGate(wake_word) if always_on else None
     conversation = VoiceConversationSession(
         timeout_seconds=conversation_timeout,
@@ -1221,7 +1189,8 @@ def voice(
     voice_instruction = (
         "Modalità vocale: rispondi in italiano in modo naturale e conciso. "
         "Preferisci da una a tre frasi brevi. Evita markdown, tabelle ed elenchi "
-        "salvo richiesta esplicita dell'utente."
+        "salvo richiesta esplicita dell'utente. Non anteporre etichette di ruolo "
+        "come assistant, assistente o ARGO alla risposta."
     )
 
     try:
@@ -1342,6 +1311,7 @@ def voice(
                 if barge_in is not None:
                     barge_in.start()
                 typer.echo("ARGO: ", nl=False)
+                prefix_filter = AssistantPrefixFilter()
                 ollama_metrics: dict[str, object] = {}
 
                 try:
@@ -1363,7 +1333,10 @@ def voice(
                                 continue
                             if event_type != "chunk":
                                 continue
-                            chunk = str(event.get("content", ""))
+                            raw_chunk = str(event.get("content", ""))
+                            if not raw_chunk:
+                                continue
+                            chunk = prefix_filter.feed(raw_chunk)
                             if not chunk:
                                 continue
                             now = perf_counter()
@@ -1377,11 +1350,14 @@ def voice(
                     else:
                         assert application is not None
                         assert conversation_id is not None
-                        for chunk in application.chat.stream_message(
+                        for raw_chunk in application.chat.stream_message(
                             conversation_id,
                             user_text,
                             response_instruction=voice_instruction,
                         ):
+                            chunk = prefix_filter.feed(raw_chunk)
+                            if not chunk:
+                                continue
                             now = perf_counter()
                             if first_token_at is None:
                                 first_token_at = now
@@ -1390,6 +1366,17 @@ def voice(
                                 if first_sentence_at is None:
                                     first_sentence_at = perf_counter()
                                 speech_queue.enqueue(sentence)
+
+                    trailing_chunk = prefix_filter.flush()
+                    if trailing_chunk:
+                        now = perf_counter()
+                        if first_token_at is None:
+                            first_token_at = now
+                        typer.echo(trailing_chunk, nl=False)
+                        for sentence in segmenter.feed(trailing_chunk):
+                            if first_sentence_at is None:
+                                first_sentence_at = perf_counter()
+                            speech_queue.enqueue(sentence)
 
                     final_segment = segmenter.flush()
                     if final_segment is not None:
@@ -1602,12 +1589,10 @@ def settings_show() -> None:
     typer.echo(f"Whisper model: {settings.voice_whisper_model}")
     typer.echo(f"Whisper prompt: {settings.voice_whisper_prompt}")
     typer.echo(f"TTS backend: {settings.voice_tts_backend}")
-    typer.echo(f"TTS executable: {settings.voice_tts_executable}")
-    typer.echo(f"TTS model path: {settings.voice_tts_model_path}")
-    typer.echo(f"TTS server port: {settings.voice_tts_server_port}")
-    typer.echo(f"TTS speaker: {settings.voice_tts_speaker}")
+    typer.echo(f"TTS model: {settings.voice_tts_model}")
+    typer.echo(f"TTS voice: {settings.voice_tts_voice}")
     typer.echo(f"TTS language: {settings.voice_tts_language}")
-    typer.echo(f"TTS instruct: {settings.voice_tts_instruct or '(none)'}")
+    typer.echo(f"TTS speed: {settings.voice_tts_speed}")
     typer.echo(f"TTS fallback to say: {settings.voice_tts_fallback_to_say}")
     typer.echo(f"Voice interruptible: {settings.voice_interruptible}")
     typer.echo(f"Voice barge-in: {settings.voice_barge_in}")

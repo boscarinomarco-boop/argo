@@ -1,14 +1,11 @@
 from __future__ import annotations
 
 import argparse
+import importlib
 import queue
 import threading
 import time
 from typing import Any
-
-import numpy as np
-import sounddevice as sd
-from mlx_audio.tts.utils import load_model
 
 SAMPLE_RATE = 24_000
 
@@ -21,14 +18,33 @@ TEST_SEGMENTS = (
 )
 
 
-def normalize_audio(audio: Any) -> np.ndarray:
+def load_dependencies() -> tuple[Any, Any, Any]:
+    """Load third-party TTS/audio dependencies without requiring type stubs."""
+
+    numpy = importlib.import_module("numpy")
+    sounddevice = importlib.import_module("sounddevice")
+    mlx_utils = importlib.import_module("mlx_audio.tts.utils")
+
+    load_model = getattr(mlx_utils, "load_model", None)
+
+    if not callable(load_model):
+        raise RuntimeError("mlx_audio.tts.utils.load_model non disponibile.")
+
+    return numpy, sounddevice, load_model
+
+
+def normalize_audio(
+    audio: Any,
+    numpy: Any,
+) -> Any:
     """Convert generated audio to mono float32 PCM."""
-    normalized = np.asarray(
+
+    normalized = numpy.asarray(
         audio,
-        dtype=np.float32,
+        dtype=numpy.float32,
     ).reshape(-1)
 
-    return np.clip(
+    return numpy.clip(
         normalized,
         -1.0,
         1.0,
@@ -40,18 +56,21 @@ class PersistentAudioPlayer:
 
     def __init__(
         self,
+        sounddevice: Any,
+        *,
         sample_rate: int = SAMPLE_RATE,
         blocksize: int = 0,
     ) -> None:
+        self._sounddevice = sounddevice
         self._sample_rate = sample_rate
         self._blocksize = blocksize
-        self._stream: sd.OutputStream | None = None
+        self._stream: Any = None
 
     def start(self) -> None:
         if self._stream is not None:
             return
 
-        self._stream = sd.OutputStream(
+        self._stream = self._sounddevice.OutputStream(
             samplerate=self._sample_rate,
             channels=1,
             dtype="float32",
@@ -61,7 +80,7 @@ class PersistentAudioPlayer:
 
         self._stream.start()
 
-    def write(self, audio: np.ndarray) -> None:
+    def write(self, audio: Any) -> None:
         stream = self._stream
 
         if stream is None:
@@ -70,10 +89,7 @@ class PersistentAudioPlayer:
         if not stream.active:
             raise RuntimeError("Audio stream non attivo.")
 
-        frames = np.asarray(
-            audio,
-            dtype=np.float32,
-        ).reshape(-1, 1)
+        frames = audio.reshape(-1, 1)
 
         stream.write(frames)
 
@@ -97,21 +113,24 @@ class KokoroRealtimeTest:
         self,
         model: Any,
         voice: str,
+        *,
+        numpy: Any,
+        sounddevice: Any,
+        speed: float,
     ) -> None:
         self._model = model
         self._voice = voice
+        self._numpy = numpy
+        self._speed = speed
 
-        self._queue: queue.Queue[np.ndarray | None] = (
-            queue.Queue()
+        self._queue: queue.Queue[Any | None] = queue.Queue()
+
+        self._player = PersistentAudioPlayer(
+            sounddevice,
         )
-
-        self._player = PersistentAudioPlayer()
 
         self._thread: threading.Thread | None = None
         self._playback_error: BaseException | None = None
-
-        self._first_playback_at: float | None = None
-        self._playback_started = threading.Event()
 
     def warm_up(self) -> None:
         print("Warm-up Kokoro...")
@@ -121,16 +140,17 @@ class KokoroRealtimeTest:
         for result in self._model.generate(
             text="Ciao.",
             voice=self._voice,
-            speed=1.0,
+            speed=self._speed,
             lang_code="i",
         ):
-            normalize_audio(result.audio)
+            normalize_audio(
+                result.audio,
+                self._numpy,
+            )
 
         elapsed = time.perf_counter() - started_at
 
-        print(
-            f"Warm-up completato: {elapsed:.3f}s"
-        )
+        print(f"Warm-up completato: {elapsed:.3f}s")
 
     def start(self) -> None:
         self._player.start()
@@ -156,69 +176,44 @@ class KokoroRealtimeTest:
         for result in self._model.generate(
             text=text,
             voice=self._voice,
-            speed=1.0,
+            speed=self._speed,
             lang_code="i",
         ):
             audio = normalize_audio(
-                result.audio
+                result.audio,
+                self._numpy,
             )
 
             if not audio.size:
                 continue
 
             if first_chunk_at is None:
-                first_chunk_at = (
-                    time.perf_counter()
-                )
+                first_chunk_at = time.perf_counter()
 
-            total_samples += audio.size
+            total_samples += int(audio.size)
 
             self._queue.put(audio)
 
         finished_at = time.perf_counter()
 
         if first_chunk_at is None:
-            raise RuntimeError(
-                "Kokoro non ha prodotto audio."
-            )
+            raise RuntimeError("Kokoro non ha prodotto audio.")
 
-        first_chunk = (
-            first_chunk_at - started_at
-        )
+        first_chunk = first_chunk_at - started_at
 
-        generation = (
-            finished_at - started_at
-        )
+        generation = finished_at - started_at
 
-        audio_seconds = (
-            total_samples / SAMPLE_RATE
-        )
+        audio_seconds = total_samples / SAMPLE_RATE
 
-        rtf = (
-            generation / audio_seconds
-            if audio_seconds > 0
-            else float("inf")
-        )
+        rtf = generation / audio_seconds if audio_seconds > 0 else float("inf")
 
-        print(
-            f"    first chunk : "
-            f"{first_chunk:.3f}s"
-        )
+        print(f"    first chunk : {first_chunk:.3f}s")
 
-        print(
-            f"    generation  : "
-            f"{generation:.3f}s"
-        )
+        print(f"    generation  : {generation:.3f}s")
 
-        print(
-            f"    audio       : "
-            f"{audio_seconds:.3f}s"
-        )
+        print(f"    audio       : {audio_seconds:.3f}s")
 
-        print(
-            f"    RTF         : "
-            f"{rtf:.3f}"
-        )
+        print(f"    RTF         : {rtf:.3f}")
 
         self._raise_if_playback_failed()
 
@@ -234,14 +229,11 @@ class KokoroRealtimeTest:
             self._queue.put(None)
 
             self._thread.join(
-                timeout=30
+                timeout=30,
             )
 
             if self._thread.is_alive():
-                raise RuntimeError(
-                    "Il thread audio "
-                    "non si è arrestato."
-                )
+                raise RuntimeError("Il thread audio non si è arrestato.")
 
             self._thread = None
 
@@ -256,13 +248,6 @@ class KokoroRealtimeTest:
             try:
                 if item is None:
                     return
-
-                if not self._playback_started.is_set():
-                    self._first_playback_at = (
-                        time.perf_counter()
-                    )
-
-                    self._playback_started.set()
 
                 self._player.write(item)
 
@@ -294,26 +279,15 @@ class KokoroRealtimeTest:
         error = self._playback_error
         self._playback_error = None
 
-        raise RuntimeError(
-            f"Playback audio fallito: "
-            f"{error}"
-        ) from error
+        raise RuntimeError(f"Playback audio fallito: {error}") from error
 
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(
-        description=(
-            "ARGO v0.25 Kokoro "
-            "real-time CoreAudio test."
-        )
-    )
+    parser = argparse.ArgumentParser(description=("ARGO v0.25 Kokoro real-time CoreAudio test."))
 
     parser.add_argument(
         "--model",
-        default=(
-            "mlx-community/"
-            "Kokoro-82M-8bit"
-        ),
+        default=("mlx-community/Kokoro-82M-8bit"),
     )
 
     parser.add_argument(
@@ -325,24 +299,30 @@ def parse_args() -> argparse.Namespace:
         ),
     )
 
+    parser.add_argument(
+        "--speed",
+        type=float,
+        default=1.1,
+    )
+
     return parser.parse_args()
 
 
 def main() -> None:
     args = parse_args()
 
-    print(
-        "ARGO v0.25 — "
-        "Kokoro real-time playback test"
-    )
+    if args.speed <= 0:
+        raise ValueError("La velocità deve essere positiva.")
 
-    print(
-        f"Model: {args.model}"
-    )
+    numpy, sounddevice, load_model = load_dependencies()
 
-    print(
-        f"Voice: {args.voice}"
-    )
+    print("ARGO v0.25 — Kokoro real-time playback test")
+
+    print(f"Model: {args.model}")
+
+    print(f"Voice: {args.voice}")
+
+    print(f"Speed: {args.speed:.2f}x")
 
     print()
 
@@ -350,55 +330,36 @@ def main() -> None:
 
     started_at = time.perf_counter()
 
-    model = load_model(
-        args.model
-    )
+    model = load_model(args.model)
 
-    model_load = (
-        time.perf_counter()
-        - started_at
-    )
+    model_load = time.perf_counter() - started_at
 
-    print(
-        f"Model load: "
-        f"{model_load:.3f}s"
-    )
+    print(f"Model load: {model_load:.3f}s")
 
     print()
 
     test = KokoroRealtimeTest(
         model=model,
         voice=args.voice,
+        numpy=numpy,
+        sounddevice=sounddevice,
+        speed=args.speed,
     )
 
     test.warm_up()
 
     print()
     print("=" * 72)
-    print(
-        "REAL-TIME CORE AUDIO TEST"
-    )
+    print("REAL-TIME CORE AUDIO TEST")
     print("=" * 72)
 
     print()
-    print(
-        "Ascolta soprattutto:"
-    )
-    print(
-        "- inizio di ogni frase"
-    )
-    print(
-        "- pause tra segmenti"
-    )
-    print(
-        "- eventuali click"
-    )
-    print(
-        "- micro-skip"
-    )
-    print(
-        "- ritmo complessivo"
-    )
+    print("Ascolta soprattutto:")
+    print("- inizio di ogni frase")
+    print("- pause tra segmenti")
+    print("- eventuali click")
+    print("- micro-skip")
+    print("- ritmo complessivo")
     print()
 
     test.start()
@@ -418,10 +379,7 @@ def main() -> None:
     print("=" * 72)
 
     print()
-    print(
-        "Se hai sentito tutte "
-        "e cinque le frasi senza:"
-    )
+    print("Se hai sentito tutte e cinque le frasi senza:")
 
     print("- inizi troncati")
     print("- micro-skip")
@@ -429,10 +387,7 @@ def main() -> None:
     print("- pause anomale")
 
     print()
-    print(
-        "Kokoro + playback "
-        "persistente ha superato il test."
-    )
+    print("Kokoro + playback persistente ha superato il test.")
 
 
 if __name__ == "__main__":
