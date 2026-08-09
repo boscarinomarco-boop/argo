@@ -1,5 +1,44 @@
 # Changelog
 
+## 0.24.5
+
+- Bypass `SpeechQueue` for assistant TTS playback and call the configured speaker synchronously.
+- Keep one complete assistant response -> one `/v1/tts` WAV -> one `afplay` process.
+- Attach keyboard and voice barge-in directly to `VoiceService.stop_speaking()` during playback.
+- Reopen the microphone only after direct WAV playback has completed or been interrupted.
+
+## 0.24.4
+
+- Switch Qwen3-TTS playback from raw PCM streaming to one complete WAV request per assistant response.
+- Play neural speech with macOS `afplay` for gap-free punctuation and intact first phonemes.
+- Strip leading assistant-role and basic Markdown artifacts before TTS synthesis.
+- Keep Qwen server lifecycle management and cancellable playback for barge-in.
+
+## 0.24.3
+
+- Generate one Qwen3-TTS utterance per complete assistant response instead of one utterance per sentence.
+- Preserve LLM text streaming in the terminal while deferring neural speech until the response is complete.
+- Keep one persistent ffplay/CoreAudio output and a one-time audio preroll to avoid clipping the first phoneme.
+- Preserve keyboard and voice barge-in cancellation during playback.
+- Revert `streaming.py` to the previously validated stable implementation because sentence segmentation is no longer used for neural TTS.
+
+## 0.24.2
+
+- Keep one ffplay process alive across all Qwen TTS segments instead of restarting it at punctuation.
+- Prime the persistent audio output once to avoid clipping the first phoneme.
+- Aggregate short streamed sentences before TTS while preserving low first-audio latency.
+- Drain buffered PCM before reopening the microphone.
+- Keep barge-in cancellation compatible with the persistent player.
+- Use `-ch_layout mono` for ffplay compatibility.
+
+## 0.24.1
+
+- Fix del lifecycle del server Qwen3-TTS: readiness HTTP reale e warm-up prima del primo TTS.
+- Timeout di startup esteso a 120 secondi.
+- Log persistente Qwen in `~/.local/share/argo/logs/qwen3-tts.log`.
+- Diagnostica ffplay/HTTP esplicita in caso di errore.
+- Shutdown pulito del server Qwen avviato da ARGO.
+
 ## 0.22.0
 
 - Added optional always-on voice mode gated by a configurable wake word.

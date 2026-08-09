@@ -36,13 +36,7 @@ from argo.voice.contracts import Speaker
 from argo.voice.errors import VoiceError
 from argo.voice.service import VoiceService
 from argo.voice.session import VoiceConversationSession
-from argo.voice.streaming import (
-    KeyboardBargeIn,
-    SentenceSegmenter,
-    SpeechQueue,
-    SpeechQueueError,
-    VoiceBargeInController,
-)
+from argo.voice.streaming import KeyboardBargeIn, VoiceBargeInMonitor
 from argo.voice.timings import VoiceTurnTimings
 from argo.voice.wakeword import WakeWordGate
 
@@ -1323,24 +1317,10 @@ def voice(
                 response_started = perf_counter()
                 first_token_at: float | None = None
                 first_sentence_at: float | None = None
-                segmenter = SentenceSegmenter()
-                voice_barge_controller = VoiceBargeInController(
-                    input_device=input_device,
-                    enabled=voice_barge_in,
-                    threshold_db=barge_in_threshold_db,
-                    min_speech_seconds=barge_in_min_speech,
-                    grace_period_seconds=barge_in_grace_period,
-                )
-                speech_queue = SpeechQueue(
-                    voice_service.speak,
-                    stop_speaking=voice_service.stop_speaking,
-                    on_first_start=(voice_barge_controller.start if voice_barge_in else None),
-                )
-                voice_barge_controller.bind(speech_queue)
-                speech_queue.start()
-                barge_in = KeyboardBargeIn(speech_queue.cancel) if interruptible else None
-                if barge_in is not None:
-                    barge_in.start()
+                response_chunks: list[str] = []
+                barge_in: KeyboardBargeIn | None = None
+                voice_barge_monitor: VoiceBargeInMonitor | None = None
+                speech_interrupted = False
                 typer.echo("ARGO: ", nl=False)
                 ollama_metrics: dict[str, object] = {}
 
@@ -1370,10 +1350,7 @@ def voice(
                             if first_token_at is None:
                                 first_token_at = now
                             typer.echo(chunk, nl=False)
-                            for sentence in segmenter.feed(chunk):
-                                if first_sentence_at is None:
-                                    first_sentence_at = perf_counter()
-                                speech_queue.enqueue(sentence)
+                            response_chunks.append(chunk)
                     else:
                         assert application is not None
                         assert conversation_id is not None
@@ -1386,28 +1363,41 @@ def voice(
                             if first_token_at is None:
                                 first_token_at = now
                             typer.echo(chunk, nl=False)
-                            for sentence in segmenter.feed(chunk):
-                                if first_sentence_at is None:
-                                    first_sentence_at = perf_counter()
-                                speech_queue.enqueue(sentence)
+                            response_chunks.append(chunk)
 
-                    final_segment = segmenter.flush()
-                    if final_segment is not None:
-                        if first_sentence_at is None:
-                            first_sentence_at = perf_counter()
-                        speech_queue.enqueue(final_segment)
                     llm_completed_at = perf_counter()
                     typer.echo()
-                    speech_queue.wait()
+                    full_response = "".join(response_chunks).strip()
+                    first_audio_at: float | None = None
+                    if full_response:
+                        first_sentence_at = llm_completed_at
+                        if interruptible:
+                            barge_in = KeyboardBargeIn(voice_service.stop_speaking)
+                            barge_in.start()
+                        if voice_barge_in:
+                            voice_barge_monitor = VoiceBargeInMonitor(
+                                input_device=input_device,
+                                on_interrupt=voice_service.stop_speaking,
+                                threshold_db=barge_in_threshold_db,
+                                min_speech_seconds=barge_in_min_speech,
+                                grace_period_seconds=barge_in_grace_period,
+                            )
+                            voice_barge_monitor.start()
+                        voice_service.speak(full_response)
+                        voice_service.drain_speaking()
+                        first_audio_at = voice_service.last_playback_started_at
                     speech_completed_at = perf_counter()
-                    first_audio_at = speech_queue.first_started_at
+                    speech_interrupted = bool(
+                        (barge_in is not None and barge_in.triggered)
+                        or (voice_barge_monitor is not None and voice_barge_monitor.triggered)
+                    )
                 finally:
                     if barge_in is not None:
                         barge_in.close()
-                    voice_barge_controller.close()
-                    speech_queue.close()
+                    if voice_barge_monitor is not None:
+                        voice_barge_monitor.close()
 
-                if speech_queue.cancelled:
+                if speech_interrupted:
                     typer.echo("[voce] risposta interrotta — ascolto riattivato.")
 
                 if conversation_session and conversation.active:
@@ -1488,7 +1478,6 @@ def voice(
                 AIProviderError,
                 VoiceError,
                 DaemonClientError,
-                SpeechQueueError,
             ) as error:
                 typer.echo(f"Errore voce: {error}", err=True)
                 raise typer.Exit(code=1) from None

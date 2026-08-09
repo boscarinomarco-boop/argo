@@ -96,3 +96,19 @@ def test_stop_speaking_delegates_to_backend() -> None:
     service = VoiceService(FakeRecorder(), FakeTranscriber(), speaker)
     service.stop_speaking()
     assert speaker.stops == 1
+
+
+class DrainableSpeaker(FakeSpeaker):
+    def __init__(self) -> None:
+        super().__init__()
+        self.drains = 0
+
+    def drain(self) -> None:
+        self.drains += 1
+
+
+def test_drain_speaking_delegates_to_backend() -> None:
+    speaker = DrainableSpeaker()
+    service = VoiceService(FakeRecorder(), FakeTranscriber(), speaker)
+    service.drain_speaking()
+    assert speaker.drains == 1

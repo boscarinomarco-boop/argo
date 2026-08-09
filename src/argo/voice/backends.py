@@ -5,6 +5,7 @@ import queue
 import re
 import shutil
 import subprocess
+import tempfile
 import threading
 import time
 import urllib.error
@@ -12,7 +13,6 @@ import urllib.request
 from dataclasses import dataclass, field
 from http.client import HTTPResponse
 from pathlib import Path
-from socket import create_connection
 
 from argo.voice.contracts import Speaker
 from argo.voice.errors import VoiceDependencyError, VoiceError
@@ -252,6 +252,7 @@ class MacOSSpeaker:
     voice: str | None = None
     rate: int | None = None
     _process: subprocess.Popen[bytes] | None = field(default=None, init=False, repr=False)
+    _last_playback_started_at: float | None = field(default=None, init=False, repr=False)
     _lock: threading.Lock = field(default_factory=threading.Lock, init=False, repr=False)
 
     def speak(self, text: str) -> None:
@@ -266,6 +267,7 @@ class MacOSSpeaker:
         command.append(text)
 
         process = subprocess.Popen(command)
+        self._last_playback_started_at = time.perf_counter()
         with self._lock:
             self._process = process
         return_code = process.wait()
@@ -276,6 +278,10 @@ class MacOSSpeaker:
         # A terminated process means the user intentionally interrupted speech.
         if return_code not in (0, -15, -9):
             raise VoiceError("Sintesi vocale non riuscita.")
+
+    @property
+    def last_playback_started_at(self) -> float | None:
+        return self._last_playback_started_at
 
     def stop(self) -> None:
         with self._lock:
@@ -295,7 +301,7 @@ class MacOSSpeaker:
 
 @dataclass(slots=True)
 class Qwen3TTSSpeaker:
-    """Stream neural speech from a persistent local qwen3-tts C server."""
+    """Generate one complete neural WAV per assistant response and play it with afplay."""
 
     model_path: Path
     executable: str = "qwen_tts"
@@ -303,16 +309,22 @@ class Qwen3TTSSpeaker:
     language: str = "Italian"
     server_port: int = 8791
     instruct: str | None = None
-    player_executable: str = "ffplay"
-    startup_timeout: float = 30.0
+    player_executable: str = "afplay"
+    startup_timeout: float = 120.0
     _resolved_executable: str | None = field(default=None, init=False, repr=False)
     _resolved_player: str | None = field(default=None, init=False, repr=False)
     _server_process: subprocess.Popen[bytes] | None = field(default=None, init=False, repr=False)
+    _server_log_handle: object | None = field(default=None, init=False, repr=False)
     _player_process: subprocess.Popen[bytes] | None = field(default=None, init=False, repr=False)
+    _last_playback_started_at: float | None = field(default=None, init=False, repr=False)
     _response: HTTPResponse | None = field(default=None, init=False, repr=False)
     _lock: threading.Lock = field(default_factory=threading.Lock, init=False, repr=False)
     _cancelled: threading.Event = field(default_factory=threading.Event, init=False, repr=False)
     _owns_server: bool = field(default=False, init=False, repr=False)
+
+    @property
+    def server_log_path(self) -> Path:
+        return Path.home() / ".local/share/argo/logs/qwen3-tts.log"
 
     def start(self) -> None:
         if self._resolved_executable is not None and self._resolved_player is not None:
@@ -327,7 +339,7 @@ class Qwen3TTSSpeaker:
         player = shutil.which(self.player_executable)
         if player is None:
             raise VoiceDependencyError(
-                "ffplay non trovato. Installalo insieme a ffmpeg: brew install ffmpeg"
+                "afplay non trovato. Il backend WAV Qwen3-TTS richiede macOS afplay."
             )
         if not self.model_path.exists() or not self.model_path.is_dir():
             raise VoiceDependencyError(f"Modello Qwen3-TTS non trovato: {self.model_path}")
@@ -335,8 +347,13 @@ class Qwen3TTSSpeaker:
         self._resolved_executable = executable
         self._resolved_player = player
 
-        if self._server_available():
+        if self._server_http_available():
             return
+
+        self.server_log_path.parent.mkdir(parents=True, exist_ok=True)
+        log_handle = self.server_log_path.open("ab", buffering=0)
+        self._server_log_handle = log_handle
+        log_handle.write(b"\n--- ARGO Qwen3-TTS startup ---\n")
 
         self._server_process = subprocess.Popen(
             [
@@ -345,32 +362,102 @@ class Qwen3TTSSpeaker:
                 str(self.model_path),
                 "--serve",
                 str(self.server_port),
-                "--silent",
             ],
             stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
+            stdout=log_handle,
+            stderr=subprocess.STDOUT,
         )
         self._owns_server = True
 
+        try:
+            self._wait_until_ready()
+        except BaseException:
+            self.close()
+            raise
+
+    def _wait_until_ready(self) -> None:
         deadline = time.monotonic() + self.startup_timeout
         while time.monotonic() < deadline:
-            if self._server_process.poll() is not None:
-                raise VoiceError("Il server Qwen3-TTS si è arrestato durante l'avvio.")
-            if self._server_available():
+            process = self._server_process
+            if process is not None and process.poll() is not None:
+                details = self._server_log_tail()
+                raise VoiceError(
+                    "Il server Qwen3-TTS si è arrestato durante l'avvio."
+                    + (f" Log: {details}" if details else "")
+                )
+            if self._server_http_available():
+                self._warmup_server(deadline)
                 return
             time.sleep(0.1)
 
-        self.close()
-        raise VoiceError("Timeout durante l'avvio del server Qwen3-TTS.")
+        details = self._server_log_tail()
+        raise VoiceError(
+            f"Timeout ({self.startup_timeout:.0f}s) durante l'avvio del server Qwen3-TTS."
+            + (f" Log: {details}" if details else "")
+        )
+
+    def _server_http_available(self) -> bool:
+        request = urllib.request.Request(
+            f"http://127.0.0.1:{self.server_port}/v1/tts",
+            method="GET",
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=0.35):
+                return True
+        except urllib.error.HTTPError as error:
+            return error.code in {400, 404, 405, 422}
+        except (urllib.error.URLError, TimeoutError):
+            return False
+
+    def _warmup_server(self, deadline: float) -> None:
+        remaining = max(1.0, deadline - time.monotonic())
+        payload: dict[str, object] = {
+            "text": "Ciao.",
+            "speaker": self.speaker,
+            "language": self.language,
+        }
+        if self.instruct:
+            payload["instruct"] = self.instruct
+        request = urllib.request.Request(
+            f"http://127.0.0.1:{self.server_port}/v1/tts",
+            data=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=remaining) as response:
+                response.read()
+        except (urllib.error.URLError, TimeoutError) as error:
+            details = self._server_log_tail()
+            raise VoiceError(
+                f"Qwen3-TTS ha aperto la porta ma non è diventato pronto: {error}."
+                + (f" Log: {details}" if details else "")
+            ) from error
+
+    @staticmethod
+    def _clean_text(text: str) -> str:
+        cleaned = text.strip()
+        cleaned = re.sub(
+            r"^\s*(?:assistant|assistente)\s*(?::|\n)+\s*",
+            "",
+            cleaned,
+            flags=re.IGNORECASE,
+        )
+        cleaned = re.sub(r"```(?:\w+)?\s*", "", cleaned)
+        cleaned = cleaned.replace("```", "")
+        cleaned = re.sub(r"(?m)^#{1,6}\s+", "", cleaned)
+        cleaned = cleaned.replace("**", "").replace("__", "")
+        return cleaned.strip()
 
     def speak(self, text: str) -> None:
         self.start()
-        assert self._resolved_player is not None
-
         self._cancelled.clear()
+        cleaned_text = self._clean_text(text)
+        if not cleaned_text:
+            return
+
         payload: dict[str, object] = {
-            "text": text,
+            "text": cleaned_text,
             "speaker": self.speaker,
             "language": self.language,
         }
@@ -378,54 +465,64 @@ class Qwen3TTSSpeaker:
             payload["instruct"] = self.instruct
 
         request = urllib.request.Request(
-            f"http://127.0.0.1:{self.server_port}/v1/tts/stream",
+            f"http://127.0.0.1:{self.server_port}/v1/tts",
             data=json.dumps(payload).encode("utf-8"),
             headers={"Content-Type": "application/json"},
             method="POST",
         )
 
-        player = subprocess.Popen(
-            [
-                self._resolved_player,
-                "-v",
-                "error",
-                "-nodisp",
-                "-autoexit",
-                "-f",
-                "s16le",
-                "-ar",
-                "24000",
-                "-ac",
-                "1",
-                "-i",
-                "pipe:0",
-            ],
-            stdin=subprocess.PIPE,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
-        with self._lock:
-            self._player_process = player
-
         response: HTTPResponse | None = None
-        stdin = player.stdin
-        if stdin is None:
-            self._terminate_player(player)
-            raise VoiceError("ffplay non ha aperto lo stream audio.")
+        wav_path: Path | None = None
         try:
-            response = urllib.request.urlopen(request, timeout=60)
+            response = urllib.request.urlopen(request, timeout=120)
             with self._lock:
                 self._response = response
+            wav_bytes = response.read()
+            if self._cancelled.is_set():
+                return
+            if len(wav_bytes) < 44 or wav_bytes[:4] != b"RIFF":
+                preview = wav_bytes[:500].decode("utf-8", errors="replace")
+                raise VoiceError(
+                    "Qwen3-TTS non ha restituito un file WAV valido."
+                    + (f" Risposta: {preview}" if preview else "")
+                )
 
-            while not self._cancelled.is_set():
-                chunk = response.read(8192)
-                if not chunk:
-                    break
-                try:
-                    stdin.write(chunk)
-                    stdin.flush()
-                except BrokenPipeError:
-                    break
+            with tempfile.NamedTemporaryFile(
+                prefix="argo-qwen-",
+                suffix=".wav",
+                delete=False,
+            ) as wav_file:
+                wav_file.write(wav_bytes)
+                wav_path = Path(wav_file.name)
+
+            assert self._resolved_player is not None
+            player = subprocess.Popen(
+                [self._resolved_player, str(wav_path)],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.PIPE,
+            )
+            self._last_playback_started_at = time.perf_counter()
+            with self._lock:
+                self._player_process = player
+
+            return_code = player.wait()
+            if self._cancelled.is_set() and return_code in (-15, -9):
+                return
+            if return_code != 0:
+                stderr = player.stderr
+                detail = ""
+                if stderr is not None:
+                    detail = stderr.read().decode("utf-8", errors="replace").strip()
+                suffix = f" Dettaglio afplay: {detail[-800:]}" if detail else ""
+                raise VoiceError(
+                    f"Riproduzione Qwen3-TTS non riuscita (afplay exit {return_code}).{suffix}"
+                )
+        except urllib.error.HTTPError as error:
+            if not self._cancelled.is_set():
+                body = error.read().decode("utf-8", errors="replace").strip()
+                detail = f" — {body[:500]}" if body else ""
+                raise VoiceError(f"Qwen3-TTS HTTP {error.code}: {error.reason}{detail}") from error
         except urllib.error.URLError as error:
             if not self._cancelled.is_set():
                 raise VoiceError(f"Qwen3-TTS non raggiungibile: {error}") from error
@@ -434,21 +531,19 @@ class Qwen3TTSSpeaker:
                 response.close()
             with self._lock:
                 self._response = None
-            try:
-                stdin.close()
-            except BrokenPipeError:
-                pass
-
-        if self._cancelled.is_set():
-            self._terminate_player(player)
-            return
-
-        return_code = player.wait()
-        with self._lock:
-            if self._player_process is player:
                 self._player_process = None
-        if return_code not in (0, -15, -9):
-            raise VoiceError("Riproduzione Qwen3-TTS non riuscita.")
+            if wav_path is not None:
+                try:
+                    wav_path.unlink()
+                except OSError:
+                    pass
+
+    @property
+    def last_playback_started_at(self) -> float | None:
+        return self._last_playback_started_at
+
+    def drain(self) -> None:
+        """Playback is synchronous for the WAV backend, so there is nothing to drain."""
 
     def stop(self) -> None:
         self._cancelled.set()
@@ -459,8 +554,13 @@ class Qwen3TTSSpeaker:
             close = getattr(response, "close", None)
             if callable(close):
                 close()
-        if player is not None:
-            self._terminate_player(player)
+        if player is not None and player.poll() is None:
+            player.terminate()
+            try:
+                player.wait(timeout=1)
+            except subprocess.TimeoutExpired:
+                player.kill()
+                player.wait(timeout=1)
 
     def close(self) -> None:
         self.stop()
@@ -474,28 +574,21 @@ class Qwen3TTSSpeaker:
                 process.wait(timeout=3)
         self._server_process = None
         self._owns_server = False
+        log_handle = self._server_log_handle
+        if log_handle is not None:
+            close = getattr(log_handle, "close", None)
+            if callable(close):
+                close()
+        self._server_log_handle = None
         self._resolved_executable = None
         self._resolved_player = None
 
-    def _server_available(self) -> bool:
+    def _server_log_tail(self, max_bytes: int = 4000) -> str:
         try:
-            with create_connection(("127.0.0.1", self.server_port), timeout=0.2):
-                return True
+            data = self.server_log_path.read_bytes()
         except OSError:
-            return False
-
-    def _terminate_player(self, player: subprocess.Popen[bytes]) -> None:
-        if player.poll() is not None:
-            return
-        player.terminate()
-        try:
-            player.wait(timeout=1)
-        except subprocess.TimeoutExpired:
-            player.kill()
-            player.wait(timeout=1)
-        with self._lock:
-            if self._player_process is player:
-                self._player_process = None
+            return ""
+        return data[-max_bytes:].decode("utf-8", errors="replace").strip()
 
 
 @dataclass(slots=True)
@@ -509,6 +602,13 @@ class FallbackSpeaker:
     @property
     def using_fallback(self) -> bool:
         return self._active is self.fallback
+
+    @property
+    def last_playback_started_at(self) -> float | None:
+        if self._active is None:
+            return None
+        value = getattr(self._active, "last_playback_started_at", None)
+        return value if isinstance(value, float) else None
 
     def start(self) -> None:
         if self._active is not None:
@@ -528,6 +628,13 @@ class FallbackSpeaker:
         self.start()
         assert self._active is not None
         self._active.speak(text)
+
+    def drain(self) -> None:
+        if self._active is None:
+            return
+        drain = getattr(self._active, "drain", None)
+        if callable(drain):
+            drain()
 
     def stop(self) -> None:
         if self._active is None:

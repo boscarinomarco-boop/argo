@@ -83,6 +83,18 @@ class VoiceService:
             raise ValueError("Speech text cannot be empty.")
         self._speaker.speak(normalized)
 
+    @property
+    def last_playback_started_at(self) -> float | None:
+        value = getattr(self._speaker, "last_playback_started_at", None)
+        return value if isinstance(value, float) else None
+
+    def drain_speaking(self) -> None:
+        """Wait for buffered speech to finish when the backend supports it."""
+
+        drain = getattr(self._speaker, "drain", None)
+        if callable(drain):
+            drain()
+
     def stop_speaking(self) -> None:
         """Stop active speech when the backend supports interruption."""
 
